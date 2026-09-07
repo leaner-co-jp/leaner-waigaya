@@ -29,7 +29,7 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 ### マルチウィンドウ構成
 
 - **controlウィンドウ** (`control.html` → `src/control-renderer.ts` → `ControlApp.tsx`): Slack接続管理、チャンネル選択、表示設定のUI
-- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし、透過。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
+- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし。ウィンドウ本体は不透明で、透過は上に重ねる子 webview（display-view / drag-surface）だけ。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
   - `browser-view`: 外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
   - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する
   - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): Slack 表示。float のときだけ見出しの mousedown で移動、右下の角でリサイズを始める（`begin_drag`）
@@ -75,7 +75,7 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベ�
 - **history のメッセージは Events API のイベントと同じ形**: `poller.rs` は history の message オブジェクトを `SlackEvent` にデシリアライズして `channel` を足し、`process_event` に流す。subtype の扱い、メンション解決、画像追送、スレッド親の取得はここに集約されている。起動・終了通知や受信経路チェックは Socket Mode 撤去と一緒に無くした（ユーザートークンだと本人名義の投稿になるため `chat:write` も要求しない）
 - **接続イベント**: `slack-connected` / `slack-disconnected` / `slack-error`（String）/ `slack-warning`（String）/ `slack-debug`（String）。UI の接続状態は `connected` で true、`disconnected` / `error` で false。**接続は生きているが伝えたいこと**（一時的な取得失敗、レート制限、トークン更新）は `slack-warning` を使う。接続の生死と関係ない事象に `slack-error` を使うと、繋がっているのに UI が切断表示になる
 - **トークン更新の保存**: リフレッシュ後は `poller.rs` が `StorageState::save_config` で `slack-config.json` を書き直す。`update_config` は `user_token` が空なら OAuth 系フィールドを保持するので、フロントが古い config を投げても消えない。サインアウトは `clear_user_token` で明示的に消す
-- **macOS専用**: `transparent` + `macOSPrivateApi: true` はmacOSのみ有効。他OSでは透過表示が動作しない
+- **macOS専用**: 子 webview の `transparent` + `macOSPrivateApi: true` はmacOSのみ有効。他OSでは透過表示が動作しない。**ウィンドウ本体は透過にしない**——透過ウィンドウは macOS が毎フレーム背後と合成するので、組み込みブラウザで Notion をスクロールしたときのカクつきが目立つ。ブラウザがウィンドウを敷き詰めているので本体の透過は要らない
 - **Auto-updater**: GitHub Releases の `latest.json` をエンドポイントとして自動更新。ビルド時は minisign 秘密鍵が必要（`tauri signer generate` で生成）。`ControlApp.tsx` が起動時にチェックし、更新があれば**同意を求めずダウンロード・適用して自動で再起動する**（古いバージョンが残ると多重起動の検知など新しい診断が効かないため）。失敗時は起動を止めず、バナーと再試行ボタンを出す
 - **ポート固定**: Vite は `1420` をstrict使用。`tauri:dev` 前に他プロセスが占有していると起動失敗する
 - **HMRポート**: Vite HMR はポート `1421` も使用する（`vite.config.ts` で設定）

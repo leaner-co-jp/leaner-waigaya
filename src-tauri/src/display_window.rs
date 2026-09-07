@@ -180,7 +180,9 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         .inner_size(state.width, state.height)
         .position(0.0, 0.0)
         .decorations(false)
-        .transparent(true)
+        // ウィンドウ本体は不透明にする。ブラウザがウィンドウを敷き詰めているので透過は不要で、
+        // 透過ウィンドウだと macOS が毎フレーム背後と合成するため Notion のスクロールが重くなる。
+        // 上に重ねる Slack 表示と受け皿は子 webview 側の transparent で抜く
         .resizable(true)
         .build()?;
 
