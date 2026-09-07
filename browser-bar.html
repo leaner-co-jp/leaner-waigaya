@@ -15,21 +15,16 @@
       input.error { border-color: #dc2626; }
       button.layout { width: auto; padding: 0 8px; font-size: 11px; border: 1px solid #d1d5db; background: #fff; white-space: nowrap; }
       button.layout:hover { background: #e5e7eb; }
-      /* タブ。幅は中身に合わせ、多いときは横スクロール */
-      .tabs { display: flex; align-items: center; gap: 2px; height: 100%; max-width: 45%; overflow-x: auto; scrollbar-width: none; }
-      .tabs::-webkit-scrollbar { display: none; }
-      .tab { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px 0 8px; border-radius: 6px; font-size: 11px; color: #4b5563; cursor: pointer; white-space: nowrap; max-width: 160px; border: 1px solid transparent; }
-      .tab:hover { background: #e5e7eb; }
-      .tab.active { background: #fff; border-color: #d1d5db; color: #111827; }
-      .tab .favicon { width: 14px; height: 14px; flex: none; border-radius: 2px; }
-      .tab .favicon.blank { background: #d1d5db; border-radius: 50%; width: 8px; height: 8px; margin: 0 3px; }
-      .tab .label { overflow: hidden; text-overflow: ellipsis; }
-      .tab .close { width: 16px; height: 16px; font-size: 11px; line-height: 16px; border-radius: 4px; color: #6b7280; visibility: hidden; padding: 0; }
-      .tab:hover .close { visibility: visible; }
-      .tab .close:hover { background: #d1d5db; color: #111827; }
-      .tab.single .close { display: none; }
-      button.add { width: 22px; height: 22px; font-size: 14px; color: #6b7280; }
-      .tab input.rename { flex: none; width: 110px; height: 18px; font-size: 11px; padding: 0 4px; max-width: none; }
+      /* ページ切り替え。バーは細い webview なので HTML のドロップダウンははみ出せず、
+         ネイティブメニューが開く素の select を使う */
+      .pages { display: flex; align-items: center; gap: 4px; height: 100%; }
+      .pages .favicon { width: 14px; height: 14px; flex: none; border-radius: 2px; }
+      .pages .favicon.blank { background: #d1d5db; border-radius: 50%; width: 8px; height: 8px; margin: 0 3px; }
+      .pages select { height: 26px; max-width: 220px; min-width: 120px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 4px; font-size: 12px; background: #fff; color: #111827; outline: none; }
+      .pages select:focus { border-color: #2563eb; }
+      .pages input.rename { width: 160px; height: 26px; max-width: none; }
+      .pages button { width: 22px; height: 22px; font-size: 14px; color: #6b7280; }
+      .pages button:disabled { opacity: 0.35; cursor: default; background: transparent; }
     </style>
   </head>
   <body>
@@ -37,8 +32,12 @@
       <button id="back" title="戻る">←</button>
       <button id="forward" title="進む">→</button>
       <button id="reload" title="再読込">↻</button>
-      <div id="tabs" class="tabs"></div>
-      <button id="add-tab" class="add" title="タブを追加">＋</button>
+      <div class="pages">
+        <img id="page-favicon" class="favicon blank" alt="" draggable="false" />
+        <select id="pages" title="ページを切り替え（ダブルクリックで名前を変更）"></select>
+        <button id="add-page" title="ページを追加">＋</button>
+        <button id="close-page" title="このページを一覧から外す">×</button>
+      </div>
       <input id="url" type="text" spellcheck="false" placeholder="https://www.notion.so/..." />
       <div class="spacer" data-tauri-drag-region></div>
       <button id="layout" class="layout" title="レイアウト切替"></button>

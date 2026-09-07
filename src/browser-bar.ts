@@ -10,8 +10,10 @@ const back = document.getElementById('back') as HTMLButtonElement;
 const forward = document.getElementById('forward') as HTMLButtonElement;
 const reload = document.getElementById('reload') as HTMLButtonElement;
 const layoutButton = document.getElementById('layout') as HTMLButtonElement;
-const tabsEl = document.getElementById('tabs') as HTMLDivElement;
-const addTabButton = document.getElementById('add-tab') as HTMLButtonElement;
+const pagesSelect = document.getElementById('pages') as HTMLSelectElement;
+const pageFavicon = document.getElementById('page-favicon') as HTMLImageElement;
+const addPageButton = document.getElementById('add-page') as HTMLButtonElement;
+const closePageButton = document.getElementById('close-page') as HTMLButtonElement;
 
 // 入力中は外から URL を書き換えない（ユーザーが打っている途中で消えないように）
 let editing = false;
@@ -79,9 +81,9 @@ layoutButton.addEventListener('click', () => {
 });
 tauriAPI.onLayoutChanged(showLayout);
 
-// タブ。webview は1つだけで、切り替えはそのタブの URL への遷移（Rust 側）。
+// ページ切り替え。webview は1つだけで、切り替えはそのページの URL への遷移（Rust 側）。
 // 見出しは、人が付けた名前 → ページの <title> → URL のホスト名、の順で使う
-function tabLabel(title: string, url: string, documentTitle = ''): string {
+function pageLabel(title: string, url: string, documentTitle = ''): string {
   if (title) return title;
   if (documentTitle) return documentTitle;
   try {
@@ -102,27 +104,26 @@ function originOf(url: string): string | null {
     return null;
   }
 }
-function applyFavicon(img: HTMLImageElement, url: string) {
+function setFavicon(dataUrl: string | null) {
+  if (dataUrl) {
+    pageFavicon.src = dataUrl;
+    pageFavicon.classList.remove('blank');
+  } else {
+    pageFavicon.removeAttribute('src');
+    pageFavicon.classList.add('blank');
+  }
+}
+function showFavicon(url: string) {
   const origin = originOf(url);
-  const set = (dataUrl: string | null) => {
-    if (dataUrl) {
-      img.src = dataUrl;
-      img.classList.remove('blank');
-    } else {
-      img.removeAttribute('src');
-      img.classList.add('blank');
-    }
-  };
-  if (!origin) return set(null);
-  if (favicons.has(origin)) return set(favicons.get(origin) ?? null);
-  set(null);
+  if (!origin) return setFavicon(null);
+  if (favicons.has(origin)) return setFavicon(favicons.get(origin) ?? null);
+  setFavicon(null);
   tauriAPI
     .getFavicon(url)
     .then((dataUrl) => {
       favicons.set(origin, dataUrl);
-      // 取れるまでにタブが描き直されていても、同じオリジンの img が生きていれば差し替える
-      if (img.isConnected) set(dataUrl);
-      else showTabs(currentTabs);
+      // 取れるまでに別ページへ移っていたら出さない
+      if (originOf(currentTabs.pages[currentTabs.active]?.url ?? '') === origin) setFavicon(dataUrl);
     })
     .catch(() => favicons.set(origin, null));
 }
@@ -130,77 +131,61 @@ function applyFavicon(img: HTMLImageElement, url: string) {
 let currentTabs: BrowserTabs = { pages: [], active: 0 };
 function showTabs(tabs: BrowserTabs) {
   currentTabs = tabs;
-  tabsEl.textContent = '';
-  const single = tabs.pages.length === 1;
+  pagesSelect.textContent = '';
   tabs.pages.forEach((page, index) => {
-    const tab = document.createElement('div');
-    tab.className = 'tab' + (index === tabs.active ? ' active' : '') + (single ? ' single' : '');
-    tab.title = page.url;
-
-    const icon = document.createElement('img');
-    icon.className = 'favicon blank';
-    icon.alt = '';
-    icon.draggable = false;
-    applyFavicon(icon, page.url);
-    tab.appendChild(icon);
-
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = tabLabel(page.title, page.url, page.documentTitle);
-    tab.appendChild(label);
-
-    const close = document.createElement('button');
-    close.className = 'close';
-    close.textContent = '×';
-    close.title = 'タブを閉じる';
-    close.addEventListener('click', (e) => {
-      e.stopPropagation();
-      tauriAPI.closeBrowserTab(index).catch((err) => console.error('タブを閉じられません:', err));
-    });
-    tab.appendChild(close);
-
-    tab.addEventListener('click', () => {
-      if (index !== tabs.active) {
-        tauriAPI.selectBrowserTab(index).catch((err) => console.error('タブ切替に失敗:', err));
-      }
-    });
-    // ダブルクリックで見出しをその場で書き換える
-    tab.addEventListener('dblclick', () => {
-      const field = document.createElement('input');
-      field.className = 'rename';
-      field.value = page.title;
-      field.placeholder = tabLabel('', page.url, page.documentTitle);
-      let done = false;
-      const finish = (commit: boolean) => {
-        if (done) return;
-        done = true;
-        if (commit) {
-          tauriAPI.renameBrowserTab(index, field.value).catch((err) => console.error('タブ名の変更に失敗:', err));
-        } else {
-          label.hidden = false;
-          field.remove();
-        }
-      };
-      field.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') finish(true);
-        if (e.key === 'Escape') finish(false);
-        e.stopPropagation();
-      });
-      field.addEventListener('blur', () => finish(true));
-      field.addEventListener('click', (e) => e.stopPropagation());
-      label.hidden = true;
-      tab.insertBefore(field, close);
-      field.focus();
-      field.select();
-    });
-    tabsEl.appendChild(tab);
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = pageLabel(page.title, page.url, page.documentTitle);
+    option.title = page.url;
+    pagesSelect.appendChild(option);
   });
-  tabsEl.querySelector('.tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  pagesSelect.value = String(tabs.active);
+  closePageButton.disabled = tabs.pages.length <= 1;
+  showFavicon(tabs.pages[tabs.active]?.url ?? '');
 }
 
-addTabButton.addEventListener('click', () => {
-  tauriAPI.addBrowserTab().catch((err) => console.error('タブ追加に失敗:', err));
+pagesSelect.addEventListener('change', () => {
+  const index = Number(pagesSelect.value);
+  if (index !== currentTabs.active) {
+    tauriAPI.selectBrowserTab(index).catch((err) => console.error('ページ切替に失敗:', err));
+  }
 });
+addPageButton.addEventListener('click', () => {
+  tauriAPI.addBrowserTab().catch((err) => console.error('ページ追加に失敗:', err));
+});
+closePageButton.addEventListener('click', () => {
+  tauriAPI.closeBrowserTab(currentTabs.active).catch((err) => console.error('ページを外せません:', err));
+});
+
+// ダブルクリックで開いているページの名前をその場で書き換える（select と入れ替える）
+pagesSelect.addEventListener('dblclick', () => {
+  const index = currentTabs.active;
+  const page = currentTabs.pages[index];
+  if (!page) return;
+  const field = document.createElement('input');
+  field.className = 'rename';
+  field.value = page.title;
+  field.placeholder = pageLabel('', page.url, page.documentTitle);
+  let done = false;
+  const finish = (commit: boolean) => {
+    if (done) return;
+    done = true;
+    field.replaceWith(pagesSelect);
+    if (commit && field.value !== page.title) {
+      tauriAPI.renameBrowserTab(index, field.value).catch((err) => console.error('ページ名の変更に失敗:', err));
+    }
+  };
+  field.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+    e.stopPropagation();
+  });
+  field.addEventListener('blur', () => finish(true));
+  pagesSelect.replaceWith(field);
+  field.focus();
+  field.select();
+});
+
 tauriAPI.onBrowserTabsChanged((tabs) => {
   showTabs(tabs);
   showUrl(tabs.pages[tabs.active]?.url ?? '');
