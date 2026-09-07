@@ -36,12 +36,13 @@ pub fn run() {
             config::load_settings,
             // Display window commands
             display_window::get_display_layout,
+            display_window::set_layout_mode,
             display_window::get_browser_url,
             display_window::set_browser_url,
             display_window::browser_history,
-            display_window::begin_panel_drag,
-            display_window::preview_panel_rect,
-            display_window::end_panel_drag,
+            display_window::begin_drag,
+            display_window::preview_drag,
+            display_window::end_drag,
             // Slack commands
             slack::slack_connect,
             slack::slack_disconnect,

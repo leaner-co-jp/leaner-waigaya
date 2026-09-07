@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { SlackMessage, ReactionData, SlackReactionEvent, DisplayMessageImagesUpdate } from "../lib/types"
+import { SlackMessage, ReactionData, SlackReactionEvent, DisplayMessageImagesUpdate, LayoutMode } from "../lib/types"
 import { tauriAPI } from "../lib/tauri-api"
 import { getDisplaySettings, DisplaySettings } from "./DisplaySettings"
 import { emojiConverter } from "../lib/emoji-converter"
@@ -14,6 +14,8 @@ export const DisplayWindow: React.FC = () => {
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [channelName, setChannelName] = useState("waigaya")
   const [appVersion, setAppVersion] = useState("")
+  // float のときだけ見出しでパネルを動かし、右下の角でリサイズできる
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("float")
   // 表示設定は親で1回だけ持つ。以前は MessageItem ごとに1秒間隔で localStorage を
   // 読み直していたので、20件表示で毎秒20回の JSON.parse と再描画が走っていた。
   const [displaySettings, setDisplaySettings] = useState<DisplaySettings>(getDisplaySettings())
@@ -23,6 +25,8 @@ export const DisplayWindow: React.FC = () => {
     tauriAPI.getCurrentChannelName().then(setChannelName)
     // ヘッダーに出すアプリのバージョン
     tauriAPI.getAppVersion().then(setAppVersion).catch(() => {})
+    tauriAPI.getDisplayLayout().then((l) => setLayoutMode(l.layoutMode)).catch(() => {})
+    const cleanupLayoutListener = tauriAPI.onLayoutChanged(setLayoutMode)
 
     const handleMessage = (message: SlackMessage) => {
       const displayMessage: DisplayMessage = {
@@ -128,36 +132,48 @@ export const DisplayWindow: React.FC = () => {
       cleanupEmojiListener()
       cleanupSettingsListener()
       cleanupChannelListener()
+      cleanupLayoutListener()
     }
   }, [])
 
   return (
-    <div className="relative m-0 p-0 bg-transparent h-screen border rounded-2xl border-gray-500 text-black overflow-hidden">
-      {/* 見出しをつかむとパネルが動く。ウィンドウ自体はアドレスバーの空きでつかむ */}
+    // 並べて表示（split）では後ろにデスクトップが透けると読みにくいので、不透明な背景を敷く
+    <div
+      className={`relative m-0 p-0 h-screen text-black overflow-hidden ${
+        layoutMode === "split"
+          ? "bg-neutral-900 border-l border-gray-600"
+          : "bg-transparent border rounded-2xl border-gray-500"
+      }`}
+    >
+      {/* float では見出しをつかむとパネルが動く。ウィンドウ自体はアドレスバーの空きでつかむ */}
       <div
         onMouseDown={(e) => {
-          if (e.button !== 0) return
+          if (e.button !== 0 || layoutMode !== "float") return
           e.preventDefault()
-          tauriAPI.beginPanelDrag("move", e.clientX, e.clientY).catch(() => {})
+          tauriAPI.beginDrag("move", e.clientX, e.clientY).catch(() => {})
         }}
-        className="w-full bg-black text-white px-2 py-1 text-xs cursor-move flex items-center justify-between gap-2 select-none"
+        className={`w-full bg-black text-white px-2 py-1 text-xs flex items-center justify-between gap-2 select-none ${
+          layoutMode === "float" ? "cursor-move" : ""
+        }`}
       >
         <span className="truncate">#{channelName}</span>
         {appVersion && <span className="shrink-0 text-gray-400">v{appVersion}</span>}
       </div>
-      {/* 右下の角でリサイズ */}
-      <div
-        onMouseDown={(e) => {
-          if (e.button !== 0) return
-          e.preventDefault()
-          tauriAPI.beginPanelDrag("resize", e.clientX, e.clientY).catch(() => {})
-        }}
-        className="absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-10"
-        style={{
-          background:
-            "linear-gradient(135deg, transparent 50%, rgba(156,163,175,0.6) 50%, rgba(156,163,175,0.6) 60%, transparent 60%, transparent 75%, rgba(156,163,175,0.6) 75%, rgba(156,163,175,0.6) 85%, transparent 85%)",
-        }}
-      />
+      {/* float では右下の角でリサイズ */}
+      {layoutMode === "float" && (
+        <div
+          onMouseDown={(e) => {
+            if (e.button !== 0) return
+            e.preventDefault()
+            tauriAPI.beginDrag("resize", e.clientX, e.clientY).catch(() => {})
+          }}
+          className="absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-10"
+          style={{
+            background:
+              "linear-gradient(135deg, transparent 50%, rgba(156,163,175,0.6) 50%, rgba(156,163,175,0.6) 60%, transparent 60%, transparent 75%, rgba(156,163,175,0.6) 75%, rgba(156,163,175,0.6) 85%, transparent 85%)",
+          }}
+        />
+      )}
       <div className="flex flex-col overflow-hidden">
         <AnimatePresence>
           {messages.map((message) => (

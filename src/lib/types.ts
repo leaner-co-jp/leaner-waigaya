@@ -147,20 +147,26 @@ export interface PanelRect {
   height: number;
 }
 
+/** 表示ウィンドウのレイアウト。float: ブラウザの上にパネルを浮かせる / split: 左右に並べる */
+export type LayoutMode = 'float' | 'split';
+
 /** 表示ウィンドウの保存状態（Rust の WindowState に対応） */
 export interface DisplayLayout {
   width: number;
   height: number;
   browserUrl: string;
   panel: PanelRect;
+  layoutMode: LayoutMode;
+  splitRatio: number;   // 左ペインの幅の割合（0.1〜0.9）
 }
 
-/** パネルのドラッグ開始情報（Rust → drag-surface） */
-export interface PanelDragStart {
-  mode: 'move' | 'resize';
-  offsetX: number;   // パネル左上を基準にした、つかんだ位置
+/** ドラッグ開始情報（Rust → drag-surface） */
+export interface DragStart {
+  mode: 'move' | 'resize' | 'split';
+  offsetX: number;   // パネル左上を基準にした、つかんだ位置（move / resize）
   offsetY: number;
   panel: PanelRect;
+  splitRatio: number;
   windowWidth: number;
   windowHeight: number;
 }

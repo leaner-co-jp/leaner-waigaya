@@ -3,11 +3,13 @@
  * 戻る/進む/再読込と URL 入力を Rust の browser-view に中継する。
  */
 import { tauriAPI } from './lib/tauri-api';
+import { LayoutMode } from './lib/types';
 
 const input = document.getElementById('url') as HTMLInputElement;
 const back = document.getElementById('back') as HTMLButtonElement;
 const forward = document.getElementById('forward') as HTMLButtonElement;
 const reload = document.getElementById('reload') as HTMLButtonElement;
+const layoutButton = document.getElementById('layout') as HTMLButtonElement;
 
 // 入力中は外から URL を書き換えない（ユーザーが打っている途中で消えないように）
 let editing = false;
@@ -50,8 +52,26 @@ reload.addEventListener('click', () => tauriAPI.browserHistory('reload'));
 // 起動時は保存済み URL、以降はページ読み込み完了イベントで追従する。
 // Notion のような SPA は pushState で URL が変わり読み込みイベントが出ないので、
 // 1秒ごとに現在の URL も見に行く。
-tauriAPI.getDisplayLayout().then((layout) => showUrl(layout.browserUrl)).catch(() => {});
+tauriAPI
+  .getDisplayLayout()
+  .then((layout) => {
+    showUrl(layout.browserUrl);
+    showLayout(layout.layoutMode);
+  })
+  .catch(() => {});
 tauriAPI.onBrowserUrlChanged(showUrl);
 setInterval(() => {
   tauriAPI.getBrowserUrl().then(showUrl).catch(() => {});
 }, 1000);
+
+// レイアウト切替。ボタンには「次に切り替わる形」ではなく今の形を出す
+let layoutMode: LayoutMode = 'float';
+function showLayout(mode: LayoutMode) {
+  layoutMode = mode;
+  layoutButton.textContent = mode === 'float' ? '▣ 重ねて表示' : '◫ 並べて表示';
+}
+layoutButton.addEventListener('click', () => {
+  const next: LayoutMode = layoutMode === 'float' ? 'split' : 'float';
+  tauriAPI.setLayoutMode(next).catch((e) => console.error('レイアウト切替に失敗:', e));
+});
+tauriAPI.onLayoutChanged(showLayout);

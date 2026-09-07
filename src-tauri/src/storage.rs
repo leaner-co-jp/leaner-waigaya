@@ -7,9 +7,24 @@ use std::sync::Mutex;
 use crate::slack_client::SlackConfig;
 
 pub const DEFAULT_BROWSER_URL: &str = "https://www.notion.so";
+pub const DEFAULT_SPLIT_RATIO: f64 = 0.6;
 
 fn default_browser_url() -> String {
     DEFAULT_BROWSER_URL.to_string()
+}
+fn default_split_ratio() -> f64 {
+    DEFAULT_SPLIT_RATIO
+}
+
+/// 表示ウィンドウのレイアウト
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutMode {
+    /// ブラウザを全面に敷き、Slack 表示を浮かせたパネルとして重ねる
+    #[default]
+    Float,
+    /// 左にブラウザ、右に Slack 表示を並べる
+    Split,
 }
 
 /// ブラウザの上に浮かせる Slack 表示パネルの位置とサイズ（ウィンドウ内の論理ピクセル）。
@@ -43,9 +58,15 @@ pub struct WindowState {
     /// ブラウザに表示するURL
     #[serde(default = "default_browser_url")]
     pub browser_url: String,
-    /// Slack 表示パネルの位置とサイズ
+    /// Slack 表示パネルの位置とサイズ（float のとき）
     #[serde(default)]
     pub panel: PanelRect,
+    /// レイアウトの種類
+    #[serde(default)]
+    pub layout_mode: LayoutMode,
+    /// 左ペイン（ブラウザ）が占める幅の割合（split のとき、0.1〜0.9）
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f64,
 }
 
 impl Default for WindowState {
@@ -55,6 +76,8 @@ impl Default for WindowState {
             height: 800.0,
             browser_url: default_browser_url(),
             panel: PanelRect::default(),
+            layout_mode: LayoutMode::default(),
+            split_ratio: default_split_ratio(),
         }
     }
 }
@@ -141,6 +164,10 @@ impl StorageState {
         // 小さすぎるパネルは既定値に戻す（つかむ場所が無くなる）
         if state.panel.width < 120.0 || state.panel.height < 80.0 {
             state.panel = PanelRect::default();
+        }
+        // 片方のペインが消える比率は既定値に戻す
+        if !(0.1..=0.9).contains(&state.split_ratio) {
+            state.split_ratio = DEFAULT_SPLIT_RATIO;
         }
         Some(state)
     }

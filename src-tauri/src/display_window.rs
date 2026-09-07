@@ -1,30 +1,32 @@
-//! 表示ウィンドウの生成と管理。ブラウザの上に Slack 表示パネルを浮かせる構成。
+//! 表示ウィンドウの生成と管理。ブラウザと Slack 表示を1つのウィンドウに載せる。
 //!
 //! 1つの `Window` に4つの webview を載せる。Tauri の `unstable` feature が必要。
 //! 設定ファイル由来の `WebviewWindow` には子 webview を追加できないため、ここで手で組む。
 //!
-//! - `browser-bar`  : 上端。アドレスバー（戻る/進む/再読込/URL入力）。空いた部分でウィンドウを動かす
-//! - `browser-view` : バーの下、ウィンドウ全面。外部サイト（Notion など）を表示する素のブラウザ
-//! - `display-view` : ブラウザの上に浮かせた Slack メッセージ表示パネル（display.html）。
-//!                    見出しをつかんで移動、右下の角でリサイズ
-//! - `drag-surface` : パネルの移動・リサイズ中だけウィンドウ全面に出す透明な受け皿
+//! - `browser-bar`  : 上端。アドレスバー（戻る/進む/再読込/URL入力/レイアウト切替）。空いた部分でウィンドウを動かす
+//! - `browser-view` : バーの下。外部サイト（Notion など）を表示する素のブラウザ
+//! - `display-view` : Slack メッセージ表示（display.html）
+//! - `drag-surface` : ドラッグ中だけウィンドウ全面に出す透明な受け皿。2ペインでは境目の帯にもなる
 //!
-//! パネルの移動やリサイズは、開始の mousedown こそパネル側で受けるが、その後の mousemove は
+//! レイアウトは2種類あり、アドレスバーのボタンで切り替える。
+//! - float: ブラウザを全面に敷き、Slack 表示を浮かせたパネルとして重ねる。見出しで移動、右下の角でリサイズ
+//! - split: 左にブラウザ、右に Slack 表示を並べる。境目の帯をドラッグして幅を変える
+//!
+//! パネルや境目のドラッグは、開始の mousedown こそその webview で受けるが、以降の mousemove は
 //! `drag-surface` が受ける。webview をまたぐとマウスイベントが途切れるので、動かしている
-//! パネル自身で mousemove を追うとカーソルが少し外れただけでドラッグが切れてしまうため。
-//! 受け皿は普段は隠しておき、ドラッグ中だけ最前面に全面表示する。
+//! webview 自身で追うとカーソルが少し外れただけでドラッグが切れてしまうため。
 
+use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use serde::Serialize;
 use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Url,
     WebviewBuilder, WebviewUrl, Window, WindowEvent,
 };
 
-use crate::storage::{PanelRect, StorageState, WindowState};
+use crate::storage::{LayoutMode, PanelRect, StorageState, WindowState};
 
 pub const WINDOW_LABEL: &str = "display";
 pub const BROWSER_LABEL: &str = "browser-view";
@@ -34,24 +36,36 @@ pub const DRAG_SURFACE_LABEL: &str = "drag-surface";
 
 /// アドレスバーの高さ（論理ピクセル）
 const BAR_HEIGHT: f64 = 36.0;
+/// 2ペインの境目の帯の幅
+const DIVIDER_WIDTH: f64 = 6.0;
 /// パネルの最小サイズ
 const PANEL_MIN_WIDTH: f64 = 200.0;
 const PANEL_MIN_HEIGHT: f64 = 120.0;
 /// 未配置のパネルを右上に置くときの余白
 const PANEL_MARGIN: f64 = 16.0;
 
-/// パネル矩形とドラッグ状態（リサイズ時に再配置するために保持する）
+/// レイアウト状態（リサイズ時に再配置するために保持する）
 pub struct DisplayLayout {
+    mode: Mutex<LayoutMode>,
     panel: Mutex<PanelRect>,
+    split_ratio: Mutex<f64>,
     dragging: AtomicBool,
 }
 
 impl DisplayLayout {
-    pub fn new(panel: PanelRect) -> Self {
+    pub fn new(state: &WindowState) -> Self {
         Self {
-            panel: Mutex::new(panel),
+            mode: Mutex::new(state.layout_mode),
+            panel: Mutex::new(state.panel),
+            split_ratio: Mutex::new(state.split_ratio),
             dragging: AtomicBool::new(false),
         }
+    }
+    pub fn mode(&self) -> LayoutMode {
+        *self.mode.lock().unwrap()
+    }
+    pub fn set_mode(&self, mode: LayoutMode) {
+        *self.mode.lock().unwrap() = mode;
     }
     pub fn panel(&self) -> PanelRect {
         *self.panel.lock().unwrap()
@@ -59,11 +73,23 @@ impl DisplayLayout {
     pub fn set_panel(&self, rect: PanelRect) {
         *self.panel.lock().unwrap() = rect;
     }
+    pub fn split_ratio(&self) -> f64 {
+        *self.split_ratio.lock().unwrap()
+    }
+    pub fn set_split_ratio(&self, ratio: f64) {
+        *self.split_ratio.lock().unwrap() = ratio.clamp(0.1, 0.9);
+    }
     fn is_dragging(&self) -> bool {
         self.dragging.load(Ordering::SeqCst)
     }
     fn set_dragging(&self, on: bool) {
         self.dragging.store(on, Ordering::SeqCst);
+    }
+    /// 保存用に現在の値を WindowState に書き戻す
+    fn write_to(&self, state: &mut WindowState) {
+        state.layout_mode = self.mode();
+        state.panel = self.panel();
+        state.split_ratio = self.split_ratio();
     }
 }
 
@@ -84,7 +110,12 @@ fn clamp_panel(rect: PanelRect, win: LogicalSize<f64>) -> PanelRect {
     PanelRect { x, y, width, height }
 }
 
-/// ウィンドウの現在サイズから各 webview の位置・サイズを再配置する
+fn place<R: Runtime>(webview: &tauri::Webview<R>, x: f64, y: f64, w: f64, h: f64) {
+    let _ = webview.set_position(LogicalPosition::new(x, y));
+    let _ = webview.set_size(LogicalSize::new(w.max(1.0), h.max(1.0)));
+}
+
+/// ウィンドウの現在サイズとレイアウト状態から各 webview の位置・サイズを再配置する
 fn apply_layout<R: Runtime>(window: &Window<R>, layout: &DisplayLayout) {
     let Ok(scale) = window.scale_factor() else { return };
     let Ok(size) = window.inner_size() else { return };
@@ -92,30 +123,41 @@ fn apply_layout<R: Runtime>(window: &Window<R>, layout: &DisplayLayout) {
     if win.width < 1.0 || win.height < 1.0 {
         return;
     }
+    let body_h = win.height - BAR_HEIGHT;
+    let mode = layout.mode();
     let panel = clamp_panel(layout.panel(), win);
     layout.set_panel(panel);
+    let left = (win.width * layout.split_ratio()).round();
 
     for webview in window.webviews() {
-        match webview.label() {
-            BROWSER_BAR_LABEL => {
-                let _ = webview.set_position(LogicalPosition::new(0.0, 0.0));
-                let _ = webview.set_size(LogicalSize::new(win.width, BAR_HEIGHT));
+        match (webview.label(), mode) {
+            (BROWSER_BAR_LABEL, _) => place(&webview, 0.0, 0.0, win.width, BAR_HEIGHT),
+
+            (BROWSER_LABEL, LayoutMode::Float) => {
+                place(&webview, 0.0, BAR_HEIGHT, win.width, body_h)
             }
-            BROWSER_LABEL => {
-                let _ = webview.set_position(LogicalPosition::new(0.0, BAR_HEIGHT));
-                let _ = webview.set_size(LogicalSize::new(
-                    win.width,
-                    (win.height - BAR_HEIGHT).max(1.0),
-                ));
+            (DISPLAY_LABEL, LayoutMode::Float) => {
+                place(&webview, panel.x, panel.y, panel.width, panel.height)
             }
-            DISPLAY_LABEL => {
-                let _ = webview.set_position(LogicalPosition::new(panel.x, panel.y));
-                let _ = webview.set_size(LogicalSize::new(panel.width, panel.height));
+
+            (BROWSER_LABEL, LayoutMode::Split) => place(&webview, 0.0, BAR_HEIGHT, left, body_h),
+            (DISPLAY_LABEL, LayoutMode::Split) => {
+                place(&webview, left, BAR_HEIGHT, win.width - left, body_h)
             }
-            DRAG_SURFACE_LABEL => {
+
+            (DRAG_SURFACE_LABEL, _) => {
                 if layout.is_dragging() {
-                    let _ = webview.set_position(LogicalPosition::new(0.0, 0.0));
-                    let _ = webview.set_size(LogicalSize::new(win.width, win.height));
+                    place(&webview, 0.0, 0.0, win.width, win.height);
+                    let _ = webview.show();
+                } else if mode == LayoutMode::Split {
+                    // 境目の帯として常に出しておく
+                    place(
+                        &webview,
+                        left - DIVIDER_WIDTH / 2.0,
+                        BAR_HEIGHT,
+                        DIVIDER_WIDTH,
+                        body_h,
+                    );
                     let _ = webview.show();
                 } else {
                     let _ = webview.hide();
@@ -130,7 +172,7 @@ fn apply_layout<R: Runtime>(window: &Window<R>, layout: &DisplayLayout) {
 pub fn create(app: &tauri::App) -> tauri::Result<()> {
     let storage = app.state::<StorageState>();
     let state = storage.load_window_state().unwrap_or_default();
-    app.manage(DisplayLayout::new(state.panel));
+    app.manage(DisplayLayout::new(&state));
 
     let window = tauri::window::WindowBuilder::new(app, WINDOW_LABEL)
         .title("Waigaya - 表示")
@@ -170,7 +212,7 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         zero,
         unit,
     )?;
-    // 後に追加したものが前面になる。パネルはブラウザの上、受け皿はさらにその上
+    // 後に追加したものが前面になる。Slack 表示はブラウザの上、受け皿はさらにその上
     window.add_child(
         WebviewBuilder::new(DISPLAY_LABEL, WebviewUrl::App("display.html".into()))
             .transparent(true),
@@ -187,11 +229,13 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
     apply_layout(&window, &app.state::<DisplayLayout>());
     watch_resize(app.handle().clone(), window);
     log::info!(
-        "表示ウィンドウを生成: {}x{} URL={} パネル={:?}",
+        "表示ウィンドウを生成: {}x{} mode={:?} URL={} パネル={:?} 比率={}",
         state.width,
         state.height,
+        state.layout_mode,
         state.browser_url,
-        state.panel
+        state.panel,
+        state.split_ratio
     );
     Ok(())
 }
@@ -226,7 +270,7 @@ fn watch_resize(app_handle: AppHandle, window: Window) {
             state.width = logical.width;
             state.height = logical.height;
             // clamp で動いたパネル位置も一緒に残す
-            state.panel = app_handle.state::<DisplayLayout>().panel();
+            app_handle.state::<DisplayLayout>().write_to(&mut state);
             if let Err(e) = storage.save_window_state(&state) {
                 log::warn!("{}", e);
             }
@@ -234,14 +278,47 @@ fn watch_resize(app_handle: AppHandle, window: Window) {
     });
 }
 
+/// レイアウト状態を保存する
+fn save_layout(storage: &StorageState, layout: &DisplayLayout) -> Result<(), String> {
+    let mut state = storage.load_window_state().unwrap_or_default();
+    layout.write_to(&mut state);
+    storage.save_window_state(&state)
+}
+
+fn relayout(app: &AppHandle, layout: &DisplayLayout) {
+    if let Some(window) = app.get_window(WINDOW_LABEL) {
+        apply_layout(&window, layout);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // アドレスバー用コマンド
 // ---------------------------------------------------------------------------
 
-/// 保存済みのウィンドウ状態（アドレスバーの初期表示用）
+/// 現在のレイアウト状態（保存値にインメモリの値を重ねたもの）
 #[tauri::command]
-pub fn get_display_layout(storage: State<'_, StorageState>) -> WindowState {
-    storage.load_window_state().unwrap_or_default()
+pub fn get_display_layout(
+    storage: State<'_, StorageState>,
+    layout: State<'_, DisplayLayout>,
+) -> WindowState {
+    let mut state = storage.load_window_state().unwrap_or_default();
+    layout.write_to(&mut state);
+    state
+}
+
+/// レイアウトを切り替えて保存し、`layout-changed`（LayoutMode payload）で各 webview に知らせる
+#[tauri::command]
+pub fn set_layout_mode(
+    mode: LayoutMode,
+    app: AppHandle,
+    layout: State<'_, DisplayLayout>,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    layout.set_mode(mode);
+    layout.set_dragging(false);
+    relayout(&app, &layout);
+    let _ = app.emit("layout-changed", mode);
+    save_layout(&storage, &layout)
 }
 
 /// ブラウザ webview が今表示しているURL
@@ -300,34 +377,35 @@ pub fn browser_history(action: String, app: AppHandle) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
-// パネルの移動・リサイズ用コマンド
+// ドラッグ用コマンド（パネルの移動・リサイズ、境目の移動）
 // ---------------------------------------------------------------------------
 
 /// 受け皿（drag-surface）に渡すドラッグ開始情報
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PanelDragStart {
-    /// "move" か "resize"
+pub struct DragStart {
+    /// "move" / "resize"（float のパネル）か "split"（2ペインの境目）
     pub mode: String,
-    /// パネル左上を基準にした、つかんだ位置
+    /// パネル左上を基準にした、つかんだ位置（move / resize のとき）
     pub offset_x: f64,
     pub offset_y: f64,
     pub panel: PanelRect,
+    pub split_ratio: f64,
     pub window_width: f64,
     pub window_height: f64,
 }
 
-/// ドラッグ開始。パネル側の mousedown から呼ばれる。受け皿を全面に出し、
-/// `panel-drag-start` イベントで受け皿に開始情報を渡す
+/// ドラッグ開始。つかんだ側の mousedown から呼ばれる。受け皿を全面に出し、
+/// `drag-start` イベントで受け皿に開始情報を渡す
 #[tauri::command]
-pub fn begin_panel_drag(
+pub fn begin_drag(
     mode: String,
     offset_x: f64,
     offset_y: f64,
     app: AppHandle,
     layout: State<'_, DisplayLayout>,
 ) -> Result<(), String> {
-    if !matches!(mode.as_str(), "move" | "resize") {
+    if !matches!(mode.as_str(), "move" | "resize" | "split") {
         return Err(format!("不明なドラッグ種別: {}", mode));
     }
     let window = app
@@ -340,40 +418,51 @@ pub fn begin_panel_drag(
         .inner_size()
         .map_err(|e| e.to_string())?
         .to_logical(scale);
-    let info = PanelDragStart {
+    let info = DragStart {
         mode,
         offset_x,
         offset_y,
         panel: layout.panel(),
+        split_ratio: layout.split_ratio(),
         window_width: win.width,
         window_height: win.height,
     };
-    app.emit("panel-drag-start", &info).map_err(|e| e.to_string())
+    app.emit("drag-start", &info).map_err(|e| e.to_string())
 }
 
-/// ドラッグ中のプレビュー。矩形を更新して再配置するだけで保存はしない
+/// ドラッグ中のプレビュー。値を更新して再配置するだけで保存はしない
 #[tauri::command]
-pub fn preview_panel_rect(rect: PanelRect, app: AppHandle, layout: State<'_, DisplayLayout>) {
-    layout.set_panel(rect);
-    if let Some(window) = app.get_window(WINDOW_LABEL) {
-        apply_layout(&window, &layout);
+pub fn preview_drag(
+    panel: Option<PanelRect>,
+    split_ratio: Option<f64>,
+    app: AppHandle,
+    layout: State<'_, DisplayLayout>,
+) {
+    if let Some(rect) = panel {
+        layout.set_panel(rect);
     }
+    if let Some(ratio) = split_ratio {
+        layout.set_split_ratio(ratio);
+    }
+    relayout(&app, &layout);
 }
 
-/// ドラッグ終了。受け皿を隠し、矩形を保存する
+/// ドラッグ終了。受け皿を戻し、値を保存する
 #[tauri::command]
-pub fn end_panel_drag(
-    rect: PanelRect,
+pub fn end_drag(
+    panel: Option<PanelRect>,
+    split_ratio: Option<f64>,
     app: AppHandle,
     layout: State<'_, DisplayLayout>,
     storage: State<'_, StorageState>,
 ) -> Result<(), String> {
-    layout.set_panel(rect);
-    layout.set_dragging(false);
-    if let Some(window) = app.get_window(WINDOW_LABEL) {
-        apply_layout(&window, &layout);
+    if let Some(rect) = panel {
+        layout.set_panel(rect);
     }
-    let mut state = storage.load_window_state().unwrap_or_default();
-    state.panel = layout.panel();
-    storage.save_window_state(&state)
+    if let Some(ratio) = split_ratio {
+        layout.set_split_ratio(ratio);
+    }
+    layout.set_dragging(false);
+    relayout(&app, &layout);
+    save_layout(&storage, &layout)
 }

@@ -6,11 +6,18 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
       body { user-select: none; -webkit-user-select: none; }
-      body.move { cursor: move; }
-      body.resize { cursor: nwse-resize; }
+      /* 2ペインの境目として出ているとき：帯全体がつまみ */
+      body.split-idle { cursor: col-resize; background: rgba(107, 114, 128, 0.35); }
+      body.dragging.move { cursor: move; }
+      body.dragging.resize { cursor: nwse-resize; }
+      body.dragging.split { cursor: col-resize; }
+      /* 境目ドラッグ中に描く線 */
+      #line { display: none; position: absolute; top: 0; bottom: 0; width: 6px; background: rgba(37, 99, 235, 0.7); }
+      body.dragging.split #line { display: block; }
     </style>
   </head>
   <body>
+    <div id="line"></div>
     <script type="module" src="/src/drag-surface.ts"></script>
   </body>
 </html>

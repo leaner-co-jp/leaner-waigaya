@@ -13,6 +13,8 @@
       input { flex: 1; max-width: 640px; height: 26px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 8px; font-size: 12px; outline: none; background: #fff; }
       input:focus { border-color: #2563eb; }
       input.error { border-color: #dc2626; }
+      button.layout { width: auto; padding: 0 8px; font-size: 11px; border: 1px solid #d1d5db; background: #fff; white-space: nowrap; }
+      button.layout:hover { background: #e5e7eb; }
     </style>
   </head>
   <body>
@@ -22,6 +24,7 @@
       <button id="reload" title="再読込">↻</button>
       <input id="url" type="text" spellcheck="false" placeholder="https://www.notion.so/..." />
       <div class="spacer" data-tauri-drag-region></div>
+      <button id="layout" class="layout" title="レイアウト切替"></button>
     </div>
     <script type="module" src="/src/browser-bar.ts"></script>
   </body>

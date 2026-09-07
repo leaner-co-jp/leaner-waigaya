@@ -29,12 +29,12 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 ### マルチウィンドウ構成
 
 - **controlウィンドウ** (`control.html` → `src/control-renderer.ts` → `ControlApp.tsx`): Slack接続管理、チャンネル選択、表示設定のUI
-- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。常に最前面、枠なし、透過。ブラウザを全面に敷き、その上に Slack 表示パネルを浮かせる
-  - `browser-view`: バーの下、全面。外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
+- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。常に最前面、枠なし、透過。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
+  - `browser-view`: 外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
   - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する
-  - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): 浮かせたパネル。見出しの mousedown で移動、右下の角で リサイズを開始する（`begin_panel_drag`）
-  - `drag-surface` (`drag-surface.html` → `src/drag-surface.ts`): 普段は `hide()` しておき、**パネルの移動・リサイズ中だけウィンドウ全面に出して mousemove を受ける**。webview をまたぐとマウスイベントが途切れるため、動かしているパネル自身で追うとカーソルが少し外れただけでドラッグが切れる
-  - 位置・サイズは `apply_layout` が一括で決める。パネル矩形は `window-state.json` の `panel`、URL は `browserUrl` に保存。パネルの上端はバーより下に clamp する（見出しが隠れると二度とつかめない）
+  - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): Slack 表示。float のときだけ見出しの mousedown で移動、右下の角でリサイズを始める（`begin_drag`）
+  - `drag-surface` (`drag-surface.html` → `src/drag-surface.ts`): float では普段 `hide()`、split では境目の帯として出す。**ドラッグ中はウィンドウ全面に出して mousemove を受ける**。webview をまたぐとマウスイベントが途切れるため、動かしている webview 自身で追うとカーソルが少し外れただけでドラッグが切れる
+  - 位置・サイズは `apply_layout` が一括で決める。`window-state.json` に `layoutMode` / `panel` / `splitRatio` / `browserUrl` を保存。パネルの上端はバーより下に clamp する（見出しが隠れると二度とつかめない）
 
 ### フロントエンド → バックエンド通信
 

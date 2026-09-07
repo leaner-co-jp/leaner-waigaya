@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, PanelDragStart
+  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode
 } from './types';
 
 /**
@@ -122,9 +122,19 @@ export const tauriAPI = {
   setLocalEmojisData: (): Promise<{ success: boolean; data?: any; error?: string }> =>
     invoke('set_local_emojis_data'),
 
-  // 表示ウィンドウ（ブラウザペイン・境目ドラッグ）
+  // 表示ウィンドウ（ブラウザ・レイアウト）
   getDisplayLayout: (): Promise<DisplayLayout> =>
     invoke('get_display_layout'),
+  setLayoutMode: (mode: LayoutMode): Promise<void> =>
+    invoke('set_layout_mode', { mode }),
+  onLayoutChanged: (callback: (mode: LayoutMode) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<LayoutMode>('layout-changed', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
   getBrowserUrl: (): Promise<string> =>
     invoke('get_browser_url'),
   setBrowserUrl: (url: string): Promise<string> =>
@@ -139,17 +149,17 @@ export const tauriAPI = {
     }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
     return () => { cancelled = true; if (unlisten) unlisten(); };
   },
-  // パネルの移動・リサイズ。mousedown はパネル側、以降の追跡は drag-surface 側
-  beginPanelDrag: (mode: 'move' | 'resize', offsetX: number, offsetY: number): Promise<void> =>
-    invoke('begin_panel_drag', { mode, offsetX, offsetY }),
-  previewPanelRect: (rect: PanelRect): Promise<void> =>
-    invoke('preview_panel_rect', { rect }),
-  endPanelDrag: (rect: PanelRect): Promise<void> =>
-    invoke('end_panel_drag', { rect }),
-  onPanelDragStart: (callback: (info: PanelDragStart) => void): (() => void) => {
+  // ドラッグ（パネルの移動・リサイズ、境目の移動）。mousedown はつかんだ側、以降の追跡は drag-surface 側
+  beginDrag: (mode: DragStart['mode'], offsetX: number, offsetY: number): Promise<void> =>
+    invoke('begin_drag', { mode, offsetX, offsetY }),
+  previewDrag: (panel?: PanelRect, splitRatio?: number): Promise<void> =>
+    invoke('preview_drag', { panel: panel ?? null, splitRatio: splitRatio ?? null }),
+  endDrag: (panel?: PanelRect, splitRatio?: number): Promise<void> =>
+    invoke('end_drag', { panel: panel ?? null, splitRatio: splitRatio ?? null }),
+  onDragStart: (callback: (info: DragStart) => void): (() => void) => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    listen<PanelDragStart>('panel-drag-start', (event) => {
+    listen<DragStart>('drag-start', (event) => {
       callback(event.payload);
     }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
     return () => { cancelled = true; if (unlisten) unlisten(); };
