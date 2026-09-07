@@ -48,15 +48,27 @@ impl Default for PanelRect {
     }
 }
 
+/// ブラウザで開くページ（設定 JSON で配る。将来はタブとして並べる）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPage {
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
+}
+
 /// displayウィンドウのサイズ（論理ピクセル）と、ブラウザ・パネルの状態
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowState {
     pub width: f64,
     pub height: f64,
-    /// ブラウザに表示するURL
+    /// ブラウザに表示するURL（今開いているもの）
     #[serde(default = "default_browser_url")]
     pub browser_url: String,
+    /// 設定 JSON で配られたページ一覧。今は先頭を開くだけで、タブ切り替えは未実装
+    #[serde(default)]
+    pub pages: Vec<BrowserPage>,
     /// Slack 表示パネルの位置とサイズ（float のとき）
     #[serde(default)]
     pub panel: PanelRect,
@@ -74,6 +86,7 @@ impl Default for WindowState {
             width: 1200.0,
             height: 800.0,
             browser_url: default_browser_url(),
+            pages: Vec::new(),
             panel: PanelRect::default(),
             layout_mode: LayoutMode::default(),
             split_ratio: default_split_ratio(),

@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo
+  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult
 } from './types';
 
 /**
@@ -31,6 +31,14 @@ export const tauriAPI = {
     invoke('save_settings', { config }),
   loadConfig: (): Promise<ConfigLoadResult> =>
     invoke('load_settings'),
+
+  // 配布用の設定 JSON（プロファイル）
+  /** 今の設定を JSON 文字列で返す。表示設定は localStorage 側にあるので呼び出し側が渡す */
+  exportProfile: (display: Record<string, unknown> | null): Promise<string> =>
+    invoke('export_profile', { display }),
+  /** 貼り付けられた JSON を検証して反映する。戻り値の display はフロントが localStorage に書く */
+  importProfile: (json: string): Promise<ProfileImportResult> =>
+    invoke('import_profile', { json }),
 
   // メッセージング
   displaySlackMessage: (message: SlackMessage): void => {

@@ -14,8 +14,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// Slack アプリの Client ID はビルド時に環境変数 `WAIGAYA_SLACK_CLIENT_ID` から埋め込む
-/// （`build.rs` がリポジトリ直下の `.env` からも拾う）。動かす側の固有情報なのでコードには書かない。
+/// Slack アプリの Client ID は設定（`SlackConfig::client_id`）が優先で、無ければビルド時に
+/// 環境変数 `WAIGAYA_SLACK_CLIENT_ID` から埋め込んだ値を使う（`build.rs` がリポジトリ直下の
+/// `.env` からも拾う）。動かす側の固有情報なのでコードには書かない。
 
 /// リダイレクト先のポート候補。上から順に bind を試す。
 /// ここに載せた分はすべて `http://localhost:<port>/oauth/callback` として Slack 側に登録する。
@@ -28,8 +29,17 @@ pub const USER_SCOPES: &str = "channels:read,groups:read,channels:history,groups
 /// ブラウザで許可されるのを待つ上限
 const AUTHORIZE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-pub fn client_id() -> &'static str {
+pub fn built_in_client_id() -> &'static str {
     option_env!("WAIGAYA_SLACK_CLIENT_ID").unwrap_or("")
+}
+
+/// 設定に入っている Client ID を優先し、空ならビルド埋め込みに落ちる
+pub fn resolve_client_id(configured: &str) -> String {
+    if configured.trim().is_empty() {
+        built_in_client_id().to_string()
+    } else {
+        configured.trim().to_string()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -106,13 +116,12 @@ async fn bind_listener() -> Result<(TcpListener, u16), String> {
 
 /// ブラウザで「Slack でサインイン」を通し、ユーザートークンを返す。
 /// `open_browser` に認可 URL を渡すので、呼び出し側が既定ブラウザで開く。
-pub async fn sign_in<F>(open_browser: F) -> Result<UserTokens, String>
+pub async fn sign_in<F>(client_id: &str, open_browser: F) -> Result<UserTokens, String>
 where
     F: FnOnce(String) -> Result<(), String>,
 {
-    let client_id = client_id();
     if client_id.is_empty() {
-        return Err("Slack アプリの Client ID がビルドに含まれていません（.env に WAIGAYA_SLACK_CLIENT_ID を設定してビルドし直してください）".to_string());
+        return Err("Slack アプリの Client ID が設定されていません（設定 JSON を読み込むか、.env に WAIGAYA_SLACK_CLIENT_ID を設定してビルドし直してください）".to_string());
     }
 
     let (listener, port) = bind_listener().await?;
@@ -255,8 +264,7 @@ async fn exchange_code(
 }
 
 /// ローテーション有効時のトークン更新。新しい access_token と refresh_token の組が返る。
-pub async fn refresh(refresh_token: &str) -> Result<UserTokens, String> {
-    let client_id = client_id();
+pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<UserTokens, String> {
     if client_id.is_empty() {
         return Err("Client ID が未設定です".to_string());
     }

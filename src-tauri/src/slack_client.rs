@@ -29,6 +29,9 @@ pub struct SlackConfig {
     pub authed_user_id: String,
     #[serde(default)]
     pub team_name: String,
+    /// Slack アプリの Client ID。空ならビルド時に埋め込んだ値（`oauth::built_in_client_id`）を使う
+    #[serde(default)]
+    pub client_id: String,
 }
 
 impl SlackConfig {
@@ -466,6 +469,11 @@ impl SlackClientState {
             } else {
                 config.team_name.clone()
             },
+            client_id: if config.client_id.is_empty() {
+                inner.config.client_id.clone()
+            } else {
+                config.client_id
+            },
         };
     }
 
@@ -781,6 +789,75 @@ impl SlackClientState {
             success: true,
             error: None,
             message: Some("監視を解除しました".to_string()),
+        }
+    }
+
+    /// 監視チャンネルを丸ごと差し替える（設定 JSON の読み込み用）。
+    /// 名前が分かっているものは残し、新顔は ID を仮の名前にして入れる。
+    /// 名前は `fill_channel_names` がトークンのあるときに埋める
+    pub async fn set_watch_channels(&self, channel_ids: &[String], storage: &crate::storage::StorageState) {
+        {
+            let mut inner = self.inner.write().await;
+            let ids: Vec<String> = channel_ids
+                .iter()
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            let keep: std::collections::HashSet<String> = ids.iter().cloned().collect();
+            inner.watched_channels = keep.clone();
+            inner.config.channels = ids.clone();
+            inner.config.watched_channel_data.retain(|id, _| keep.contains(id));
+            for id in &ids {
+                inner.config.watched_channel_data.entry(id.clone()).or_insert_with(|| SlackChannel {
+                    id: id.clone(),
+                    name: id.clone(),
+                    is_private: None,
+                    is_member: None,
+                });
+            }
+            inner.current_channel_name = match ids.first() {
+                Some(first) => inner.config.watched_channel_data[first].name.clone(),
+                None => "waigaya".to_string(),
+            };
+        }
+        self.save_channel_settings(storage).await;
+    }
+
+    /// 名前が ID のまま（設定 JSON から入れただけ）のチャンネルを Slack に聞いて埋める。
+    /// トークンが無ければ何もしない
+    pub async fn fill_channel_names(&self, storage: &crate::storage::StorageState) {
+        let pending: Vec<String> = {
+            let inner = self.inner.read().await;
+            if !inner.config.has_user_token() {
+                return;
+            }
+            inner
+                .config
+                .watched_channel_data
+                .values()
+                .filter(|c| c.name == c.id)
+                .map(|c| c.id.clone())
+                .collect()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for id in pending {
+            let info = self.get_channel_info(&id).await;
+            if info.name == "unknown" || info.name.is_empty() {
+                log::warn!("チャンネル名を取得できませんでした: {}", id);
+                continue;
+            }
+            let mut inner = self.inner.write().await;
+            inner.config.watched_channel_data.insert(id.clone(), info.clone());
+            if inner.config.channels.first() == Some(&id) {
+                inner.current_channel_name = info.name.clone();
+            }
+            changed = true;
+        }
+        if changed {
+            self.save_channel_settings(storage).await;
         }
     }
 

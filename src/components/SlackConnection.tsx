@@ -7,6 +7,7 @@ import { DisplaySettingsComponent, DisplaySettings } from "./DisplaySettings"
 import { EmojiManager } from "./EmojiManager"
 import { UserManager } from "./UserManager"
 import { LogViewer } from "./LogViewer"
+import { SettingsSection } from "./SettingsSection"
 import { useLogger } from "../hooks/useLogger"
 import { textQueue } from "../lib/TextQueue"
 
@@ -482,6 +483,18 @@ export const SlackConnection: React.FC = () => {
         <ChannelManager isConnected={isConnected} />
       </div>
 
+      {/* 設定のインポート / エクスポート */}
+      <SettingsSection
+        onImported={async (applied) => {
+          addLog("info", "設定", `設定をインポート: ${applied.join(" / ") || "変更なし"}`)
+          // Client ID やチャンネルが変わったので設定と OAuth 情報を読み直す
+          const loaded = await tauriAPI.loadConfig()
+          if (loaded.success && loaded.config) setConfig(loaded.config)
+          tauriAPI.getOAuthInfo().then(setOauthInfo).catch(() => setOauthInfo(null))
+        }}
+        onError={(message) => addLog("error", "設定", message)}
+      />
+
       {/* サンプルメッセージ機能 */}
       <div className="mb-5">
         <div className="bg-white p-4 rounded-xl shadow-md">
@@ -563,7 +576,7 @@ export const SlackConnection: React.FC = () => {
                     </p>
                     {oauthInfo?.clientIdConfigured === false && (
                       <p className="text-xs text-red-600 mt-2">
-                        このビルドには Slack アプリの Client ID が入っていないためサインインできません。
+                        Slack アプリの Client ID が未設定のためサインインできません。「設定」セクションで設定をインポートしてください。
                       </p>
                     )}
                   </>

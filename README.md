@@ -27,9 +27,32 @@ Slack の特定のチャンネルの会話をデスクトップに透過表示�
    - `http://localhost:41955/oauth/callback`
    - `http://localhost:41956/oauth/callback`
 4. User Token Scopes に次を追加する: `channels:read` `groups:read` `channels:history` `groups:history` `reactions:read` `users:read` `emoji:read` `files:read`
-5. **Basic Information** の Client ID をビルドに渡す。ローカルは `.env.example` を `.env` にコピーして `WAIGAYA_SLACK_CLIENT_ID` を書く（`.env` は git 管理外）。GitHub Actions ではリポジトリ変数 `WAIGAYA_SLACK_CLIENT_ID` を設定する。動かす側の固有情報なのでコードベースには含めない
+5. **Basic Information** の Client ID を利用者に渡す。渡し方は次の「設定のインポート」が基本で、ビルドに埋め込むこともできる（ローカルは `.env.example` を `.env` にコピーして `WAIGAYA_SLACK_CLIENT_ID` を書く。`.env` は git 管理外。GitHub Actions ではリポジトリ変数 `WAIGAYA_SLACK_CLIENT_ID`）。設定 JSON の値が優先で、無ければビルド埋め込みの値を使う。動かす側の固有情報なのでコードベースには含めない
 
 トークンローテーションが有効な場合、アプリが自動でリフレッシュします。30日以上起動しなかった場合は再サインインが必要です。
+
+## 設定のインポート / エクスポート（管理者向け）
+
+利用者ごとに Client ID・監視チャンネル・開くページを手で入れなくて済むように、設定を1つの JSON にして配れます。利用者は control ウィンドウの「設定」セクションで「インポート」を押し、開いたダイアログに貼るだけです。サインイン前でも適用でき、あとから「Slack でサインイン」すればチャンネル名が埋まって受信が始まります。
+
+```json
+{
+  "version": 1,
+  "slackClientId": "1234567890.1234567890",
+  "channels": ["C0123ABCDEF", "C0456GHIJKL"],
+  "pages": [
+    { "title": "Notion", "url": "https://www.notion.so/leaner/xxxx" }
+  ],
+  "layoutMode": "split",
+  "display": { "fontSize": 17, "textColor": "#ffffff", "backgroundColor": "#000000", "opacity": 0.5 }
+}
+```
+
+- `channels` はチャンネル ID（Slack でチャンネル名 → 「チャンネル詳細」の最下部）。名前ではなく ID を書く
+- `pages` は今は先頭だけ開く。複数書いておけばタブ切り替えに対応したときそのまま使える
+- `layoutMode`（`float` / `split`）と `display` は省略可。省略した項目は変えない
+- 自分の設定を元に作るなら、同じセクションの「エクスポート」で今の値を JSON として取り出せる。トークンや窓の位置は含まれない
+- JSON に含めた Client ID の Slack アプリには、上の Redirect URLs が登録されている必要がある
 
 ## 開発方法
 
@@ -52,7 +75,7 @@ cp .env.example .env   # 初回のみ。WAIGAYA_SLACK_CLIENT_ID を書く
 npm run tauri:dev
 ```
 
-`.env` に Client ID が無いと「Slack でサインイン」が使えません。`.env` を変えたら Rust が再ビルドされます。
+`.env` に Client ID が無い場合は、設定 JSON で Client ID を入れれば「Slack でサインイン」が使えます。`.env` を変えたら Rust が再ビルドされます。
 
 ### ビルド
 

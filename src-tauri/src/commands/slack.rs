@@ -40,7 +40,8 @@ pub async fn slack_oauth_sign_in(
 ) -> Result<SlackConnectionResult, String> {
     use tauri_plugin_opener::OpenerExt;
     let opener_handle = app_handle.clone();
-    let tokens = match crate::oauth::sign_in(move |url| {
+    let client_id = crate::oauth::resolve_client_id(&slack.current_config().await.client_id);
+    let tokens = match crate::oauth::sign_in(&client_id, move |url| {
         opener_handle
             .opener()
             .open_url(url, None::<&str>)
@@ -65,6 +66,8 @@ pub async fn slack_oauth_sign_in(
         return Ok(SlackConnectionResult { success: false, error: Some(format!("トークン保存エラー: {}", e)) });
     }
     let _ = app_handle.emit("oauth-signed-in", &config.team_name);
+    // 設定 JSON から ID だけ入れたチャンネルは名前が無いので、サインインできた今埋める
+    slack.fill_channel_names(&storage).await;
     Ok(slack.connect(app_handle).await)
 }
 
@@ -86,21 +89,32 @@ pub async fn slack_sign_out(
 #[serde(rename_all = "camelCase")]
 pub struct OAuthInfo {
     pub client_id_configured: bool,
+    /// Client ID の出どころ。"config"（設定 JSON）/ "build"（ビルド埋め込み）/ "none"
+    pub client_id_source: String,
     pub redirect_urls: Vec<String>,
     pub user_scopes: String,
 }
 
-/// 設定画面に出す OAuth の埋め込み情報（Slack アプリ側に登録する値の案内用）
+/// 設定画面に出す OAuth の情報（Slack アプリ側に登録する値の案内用）
 #[tauri::command]
-pub fn get_oauth_info() -> OAuthInfo {
-    OAuthInfo {
-        client_id_configured: !crate::oauth::client_id().is_empty(),
+pub async fn get_oauth_info(slack: State<'_, SlackClientState>) -> Result<OAuthInfo, String> {
+    let configured = slack.current_config().await.client_id;
+    let source = if !configured.trim().is_empty() {
+        "config"
+    } else if !crate::oauth::built_in_client_id().is_empty() {
+        "build"
+    } else {
+        "none"
+    };
+    Ok(OAuthInfo {
+        client_id_configured: source != "none",
+        client_id_source: source.to_string(),
         redirect_urls: crate::oauth::REDIRECT_PORTS
             .iter()
             .map(|p| format!("http://localhost:{}/oauth/callback", p))
             .collect(),
         user_scopes: crate::oauth::USER_SCOPES.to_string(),
-    }
+    })
 }
 
 #[tauri::command]

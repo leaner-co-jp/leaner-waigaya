@@ -20,7 +20,11 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 ## Slack セットアップ
 
-利用者は control ウィンドウの「Slack でサインイン」でブラウザ許可するだけ。管理者側の Slack アプリ準備（PKCE 有効化、Redirect URLs、User Token Scopes、Client ID の渡し方）は README の「Slack アプリの準備」を参照。Client ID は動かす側の固有情報なのでコードには書かず、リポジトリ直下の `.env`（git 管理外、雛形は `.env.example`）の `WAIGAYA_SLACK_CLIENT_ID` を `src-tauri/build.rs` がコンパイル時環境変数に流し、`oauth.rs` の `option_env!` で拾う。シェルの環境変数が既にあればそちらが優先。CI はリポジトリ変数で渡す。
+利用者は control ウィンドウの「Slack でサインイン」でブラウザ許可するだけ。管理者側の Slack アプリ準備（PKCE 有効化、Redirect URLs、User Token Scopes、Client ID の渡し方）は README の「Slack アプリの準備」を参照。Client ID は動かす側の固有情報なのでコードには書かない。渡し方は2つあり、`SlackConfig::client_id`（設定 JSON で入る）が優先、空ならビルド埋め込み（リポジトリ直下の `.env`（git 管理外、雛形は `.env.example`）の `WAIGAYA_SLACK_CLIENT_ID` を `src-tauri/build.rs` がコンパイル時環境変数に流し、`oauth.rs` の `option_env!` で拾う。シェルの環境変数が既にあればそちらが優先。CI はリポジトリ変数で渡す）。解決は `oauth::resolve_client_id` に集約されていて、サインイン・リフレッシュ・`get_oauth_info` は全部ここを通す。
+
+### 設定 JSON（プロファイル）
+
+`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`SettingsSection.tsx`（control 画面の独立した「設定」セクション。接続設定ダイアログには置かない）が書いて `display-settings-update` を飛ばす。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` は今は先頭だけ開く。複数ページのタブ切り替えは未実装だが、JSON の形はそのために配列にしてある。
 
 Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続はユーザートークンでのポーリングだけ。
 

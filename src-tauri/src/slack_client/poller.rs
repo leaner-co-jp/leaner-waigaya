@@ -212,7 +212,8 @@ impl SlackClientState {
             return Err(PollError::Fatal("トークンの有効期限が切れました。もう一度サインインしてください".to_string()));
         }
         log::info!("ユーザートークンをリフレッシュ");
-        match crate::oauth::refresh(&refresh_token).await {
+        let client_id = crate::oauth::resolve_client_id(&inner.read().await.config.client_id);
+        match crate::oauth::refresh(&client_id, &refresh_token).await {
             Ok(t) => {
                 let config = {
                     let mut w = inner.write().await;

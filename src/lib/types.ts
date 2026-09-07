@@ -7,12 +7,41 @@ export interface SlackConfig {
   teamName?: string;
   channels?: string[];                    // 監視チャンネルID一覧
   watchedChannelData?: { [key: string]: SlackChannel }; // チャンネル詳細情報
+  /** Slack アプリの Client ID。空ならビルド埋め込みの値を使う */
+  clientId?: string;
 }
 
 export interface OAuthInfo {
   clientIdConfigured: boolean;
+  /** Client ID の出どころ。config: 設定 JSON / build: ビルド埋め込み / none: 無し */
+  clientIdSource: 'config' | 'build' | 'none';
   redirectUrls: string[];
   userScopes: string;
+}
+
+/** ブラウザで開くページ（設定 JSON で配る） */
+export interface BrowserPage {
+  title: string;
+  url: string;
+}
+
+/** 配布用の設定 JSON。人に渡してよい項目だけ（トークンや端末ごとの状態は含めない） */
+export interface WaigayaProfile {
+  version: number;
+  slackClientId: string;
+  channels: string[];
+  pages: BrowserPage[];
+  layoutMode?: LayoutMode | null;
+  display?: Record<string, unknown> | null;
+}
+
+export interface ProfileImportResult {
+  success: boolean;
+  error?: string;
+  /** 適用した内容の要約（ログ表示用） */
+  applied: string[];
+  /** フロントが localStorage に書いて表示側へ流す表示設定 */
+  display?: Record<string, unknown> | null;
 }
 
 export interface SlackConnectionResult {
@@ -165,6 +194,7 @@ export interface DisplayLayout {
   width: number;
   height: number;
   browserUrl: string;
+  pages: BrowserPage[];
   panel: PanelRect;
   layoutMode: LayoutMode;
   splitRatio: number;   // 左ペインの幅の割合（0.1〜0.9）

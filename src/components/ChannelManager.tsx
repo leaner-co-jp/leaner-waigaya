@@ -94,11 +94,14 @@ export const ChannelManager: React.FC<ChannelManagerProps> = ({
     }
   }
 
-  // 初期化時に監視チャンネルを読み込み
+  // 起動時・接続状態が変わったとき・設定 JSON の読み込みなどで Rust 側が変えたときに読み直す。
+  // 監視チャンネルは保存済みの設定から出せるので接続前でも表示する
   useEffect(() => {
-    if (isConnected) {
+    loadWatchedChannels()
+    const unlisten = tauriAPI.onChannelUpdated(() => {
       loadWatchedChannels()
-    }
+    })
+    return unlisten
   }, [isConnected])
 
   // チャンネル検索フィルタリング

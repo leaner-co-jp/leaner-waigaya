@@ -310,17 +310,8 @@ pub fn get_display_layout(
 
 /// レイアウトを切り替えて保存し、`layout-changed`（LayoutMode payload）で各 webview に知らせる
 #[tauri::command]
-pub fn set_layout_mode(
-    mode: LayoutMode,
-    app: AppHandle,
-    layout: State<'_, DisplayLayout>,
-    storage: State<'_, StorageState>,
-) -> Result<(), String> {
-    layout.set_mode(mode);
-    layout.set_dragging(false);
-    relayout(&app, &layout);
-    let _ = app.emit("layout-changed", mode);
-    save_layout(&storage, &layout)
+pub fn set_layout_mode(mode: LayoutMode, app: AppHandle) -> Result<(), String> {
+    apply_layout_mode(&app, mode)
 }
 
 /// ブラウザ webview が今表示しているURL
@@ -335,13 +326,8 @@ pub fn get_browser_url(app: AppHandle) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// ブラウザのURLを差し替えて保存する。スキームが無ければ https を補う
-#[tauri::command]
-pub fn set_browser_url(
-    url: String,
-    app: AppHandle,
-    storage: State<'_, StorageState>,
-) -> Result<String, String> {
+/// URL 文字列を検証して正規化する。スキームが無ければ https を補う
+pub fn normalize_browser_url(url: &str) -> Result<Url, String> {
     let mut text = url.trim().to_string();
     if !text.contains("://") {
         text = format!("https://{}", text);
@@ -350,6 +336,12 @@ pub fn set_browser_url(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("http または https のURLを指定してください".into());
     }
+    Ok(parsed)
+}
+
+/// ブラウザのURLを差し替えて保存する
+pub fn navigate_browser(app: &AppHandle, storage: &StorageState, url: &str) -> Result<String, String> {
+    let parsed = normalize_browser_url(url)?;
     let webview = app
         .get_webview(BROWSER_LABEL)
         .ok_or_else(|| "ブラウザペインが見つかりません".to_string())?;
@@ -361,6 +353,26 @@ pub fn set_browser_url(
     state.browser_url = parsed.to_string();
     storage.save_window_state(&state)?;
     Ok(parsed.to_string())
+}
+
+#[tauri::command]
+pub fn set_browser_url(
+    url: String,
+    app: AppHandle,
+    storage: State<'_, StorageState>,
+) -> Result<String, String> {
+    navigate_browser(&app, &storage, &url)
+}
+
+/// レイアウトを切り替えて保存する（`set_layout_mode` の中身。設定 JSON の読み込みからも呼ぶ）
+pub fn apply_layout_mode(app: &AppHandle, mode: LayoutMode) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    let storage = app.state::<StorageState>();
+    layout.set_mode(mode);
+    layout.set_dragging(false);
+    relayout(app, &layout);
+    let _ = app.emit("layout-changed", mode);
+    save_layout(&storage, &layout)
 }
 
 /// 戻る / 進む / 再読込。Tauri に履歴 API は無いので JS の history を叩く

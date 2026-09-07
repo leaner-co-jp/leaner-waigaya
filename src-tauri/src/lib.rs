@@ -4,7 +4,7 @@ mod oauth;
 mod slack_client;
 mod storage;
 
-use commands::{config, slack};
+use commands::{config, profile, slack};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -35,6 +35,8 @@ pub fn run() {
             // Config commands
             config::save_settings,
             config::load_settings,
+            profile::export_profile,
+            profile::import_profile,
             // Display window commands
             display_window::get_display_layout,
             display_window::set_layout_mode,
