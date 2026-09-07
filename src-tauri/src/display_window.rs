@@ -54,6 +54,9 @@ pub struct DisplayLayout {
     /// タブ切り替えなどで遷移を頼んでから読み込みが始まるまで true。
     /// この間は webview.url() がまだ前のタブの URL を返すので、それを新しいタブに書き込まない
     navigating: AtomicBool,
+    /// 遷移を頼んでから読み込みが終わるまで true。読み込み中に出る仮のタイトル
+    /// （Notion なら「Notion」だけ、など）で覚えているタイトルを潰さないため
+    loading: AtomicBool,
     /// ブラウザのタブ。webview は1つだけで、切り替えはそのタブの URL に遷移することで行う
     /// （あとから足した子 webview は Slack 表示の上に乗ってしまい、重なり順を変える API が無い）
     tabs: Mutex<BrowserTabs>,
@@ -77,6 +80,7 @@ impl DisplayLayout {
             split_ratio: Mutex::new(state.split_ratio),
             dragging: AtomicBool::new(false),
             navigating: AtomicBool::new(false),
+            loading: AtomicBool::new(false),
             tabs: Mutex::new(BrowserTabs {
                 pages: state.pages,
                 active: state.active_page,
@@ -106,9 +110,10 @@ impl DisplayLayout {
         true
     }
     /// 開いているタブのページタイトルを差し替える。変わったときだけ true。
-    /// 遷移待ちの間は前のページのものかもしれないので無視する
+    /// 読み込みが終わるまでは前のページのものか仮のタイトルなので無視する。
+    /// 読み込み後の SPA 内の遷移（pushState）による変化は受け付ける
     pub fn set_active_document_title(&self, title: &str) -> bool {
-        if self.navigating.load(Ordering::SeqCst) {
+        if self.loading.load(Ordering::SeqCst) || title.trim().is_empty() {
             return false;
         }
         let mut tabs = self.tabs.lock().unwrap();
@@ -269,11 +274,10 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         WebviewBuilder::new(BROWSER_LABEL, WebviewUrl::External(browser_url))
             .on_page_load(move |_webview, payload| {
                 // 読み込みが始まれば webview.url() は新しいページを返すようになる
-                bar_handle
-                    .state::<DisplayLayout>()
-                    .navigating
-                    .store(false, Ordering::SeqCst);
+                let layout = bar_handle.state::<DisplayLayout>();
+                layout.navigating.store(false, Ordering::SeqCst);
                 if payload.event() == PageLoadEvent::Finished {
+                    layout.loading.store(false, Ordering::SeqCst);
                     let _ = bar_handle.emit("browser-url-changed", payload.url().to_string());
                 }
             })
@@ -436,6 +440,7 @@ pub fn navigate_browser(app: &AppHandle, storage: &StorageState, url: &str) -> R
     let layout = app.state::<DisplayLayout>();
     layout.set_active_url(parsed.as_str());
     layout.navigating.store(true, Ordering::SeqCst);
+    layout.loading.store(true, Ordering::SeqCst);
     save_layout(storage, &layout)?;
     let _ = app.emit("browser-tabs-changed", layout.tabs());
     Ok(parsed.to_string())
@@ -464,6 +469,7 @@ fn open_active_tab(app: &AppHandle, layout: &DisplayLayout) -> Result<(), String
         .get_webview(BROWSER_LABEL)
         .ok_or_else(|| "ブラウザペインが見つかりません".to_string())?;
     layout.navigating.store(true, Ordering::SeqCst);
+    layout.loading.store(true, Ordering::SeqCst);
     webview
         .navigate(url)
         .map_err(|e| format!("ページ遷移に失敗: {}", e))?;
