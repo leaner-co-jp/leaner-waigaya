@@ -6,11 +6,57 @@ use std::sync::Mutex;
 
 use crate::slack_client::SlackConfig;
 
-/// displayウィンドウのサイズ（論理ピクセル）
+pub const DEFAULT_BROWSER_URL: &str = "https://www.notion.so";
+
+fn default_browser_url() -> String {
+    DEFAULT_BROWSER_URL.to_string()
+}
+
+/// ブラウザの上に浮かせる Slack 表示パネルの位置とサイズ（ウィンドウ内の論理ピクセル）。
+/// x / y が負なら「まだ置いたことがない」ので、レイアウト時に右上へ寄せる
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Default for PanelRect {
+    fn default() -> Self {
+        Self {
+            x: -1.0,
+            y: -1.0,
+            width: 420.0,
+            height: 600.0,
+        }
+    }
+}
+
+/// displayウィンドウのサイズ（論理ピクセル）と、ブラウザ・パネルの状態
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WindowState {
     pub width: f64,
     pub height: f64,
+    /// ブラウザに表示するURL
+    #[serde(default = "default_browser_url")]
+    pub browser_url: String,
+    /// Slack 表示パネルの位置とサイズ
+    #[serde(default)]
+    pub panel: PanelRect,
+}
+
+impl Default for WindowState {
+    fn default() -> Self {
+        Self {
+            width: 1200.0,
+            height: 800.0,
+            browser_url: default_browser_url(),
+            panel: PanelRect::default(),
+        }
+    }
 }
 
 /// ストレージ管理の状態
@@ -87,10 +133,14 @@ impl StorageState {
             return None;
         }
         let content = fs::read_to_string(&path).ok()?;
-        let state: WindowState = serde_json::from_str(&content).ok()?;
+        let mut state: WindowState = serde_json::from_str(&content).ok()?;
         // 壊れた値で見えないウィンドウを作らないよう下限を設ける
         if state.width < 100.0 || state.height < 100.0 {
             return None;
+        }
+        // 小さすぎるパネルは既定値に戻す（つかむ場所が無くなる）
+        if state.panel.width < 120.0 || state.panel.height < 80.0 {
+            state.panel = PanelRect::default();
         }
         Some(state)
     }

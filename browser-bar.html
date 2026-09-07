@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Waigaya Browser Bar</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
+      body { background: #f3f4f6; border-bottom: 1px solid #d1d5db; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+      .bar { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 6px; box-sizing: border-box; }
+      .spacer { flex: 1; min-width: 40px; height: 100%; }
+      button { border: none; background: transparent; width: 26px; height: 26px; border-radius: 6px; font-size: 14px; cursor: pointer; color: #374151; }
+      button:hover { background: #e5e7eb; }
+      input { flex: 1; max-width: 640px; height: 26px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 8px; font-size: 12px; outline: none; background: #fff; }
+      input:focus { border-color: #2563eb; }
+      input.error { border-color: #dc2626; }
+    </style>
+  </head>
+  <body>
+    <div class="bar" data-tauri-drag-region>
+      <button id="back" title="戻る">←</button>
+      <button id="forward" title="進む">→</button>
+      <button id="reload" title="再読込">↻</button>
+      <input id="url" type="text" spellcheck="false" placeholder="https://www.notion.so/..." />
+      <div class="spacer" data-tauri-drag-region></div>
+    </div>
+    <script type="module" src="/src/browser-bar.ts"></script>
+  </body>
+</html>

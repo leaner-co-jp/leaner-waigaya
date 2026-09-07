@@ -2,7 +2,10 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main windows",
-  "windows": ["control", "display"],
+  "windows": [
+    "control",
+    "display"
+  ],
   "permissions": [
     "core:default",
     "core:event:default",
@@ -14,5 +17,11 @@
     "opener:default",
     "process:allow-restart",
     "updater:default"
+  ],
+  "webviews": [
+    "display-view",
+    "browser-view",
+    "browser-bar",
+    "drag-surface"
   ]
 }

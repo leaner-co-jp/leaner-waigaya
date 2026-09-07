@@ -29,9 +29,12 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 ### マルチウィンドウ構成
 
 - **controlウィンドウ** (`control.html` → `src/control-renderer.ts` → `ControlApp.tsx`): Slack接続管理、チャンネル選択、表示設定のUI
-- **displayウィンドウ** (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): メッセージの透過表示。常に最前面、マウスイベント透過
-  - `tauri.conf.json` で `transparent: true`, `alwaysOnTop: true` を設定
-  - macOSでの透過には `macOSPrivateApi: true` が必須
+- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。常に最前面、枠なし、透過。ブラウザを全面に敷き、その上に Slack 表示パネルを浮かせる
+  - `browser-view`: バーの下、全面。外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
+  - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する
+  - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): 浮かせたパネル。見出しの mousedown で移動、右下の角で リサイズを開始する（`begin_panel_drag`）
+  - `drag-surface` (`drag-surface.html` → `src/drag-surface.ts`): 普段は `hide()` しておき、**パネルの移動・リサイズ中だけウィンドウ全面に出して mousemove を受ける**。webview をまたぐとマウスイベントが途切れるため、動かしているパネル自身で追うとカーソルが少し外れただけでドラッグが切れる
+  - 位置・サイズは `apply_layout` が一括で決める。パネル矩形は `window-state.json` の `panel`、URL は `browserUrl` に保存。パネルの上端はバーより下に clamp する（見出しが隠れると二度とつかめない）
 
 ### フロントエンド → バックエンド通信
 
@@ -67,7 +70,7 @@ Slack WebSocket → Rust(`slack_client.rs`) → Tauriイベント emit → Contr
 - **Auto-updater**: GitHub Releases の `latest.json` をエンドポイントとして自動更新。ビルド時は minisign 秘密鍵が必要（`tauri signer generate` で生成）。`ControlApp.tsx` が起動時にチェックし、更新があれば**同意を求めずダウンロード・適用して自動で再起動する**（古いバージョンが残ると多重起動の検知など新しい診断が効かないため）。失敗時は起動を止めず、バナーと再試行ボタンを出す
 - **ポート固定**: Vite は `1420` をstrict使用。`tauri:dev` 前に他プロセスが占有していると起動失敗する
 - **HMRポート**: Vite HMR はポート `1421` も使用する（`vite.config.ts` で設定）
-- **データ保存先**: 設定・ユーザー・絵文字データは `~/Library/Application Support/jp.co.leaner.waigaya/` に保存（`slack-config.json`, `users.json`, `emojis.json`, `window-state.json`）。displayウィンドウの幅・高さは `lib.rs` の `watch_display_window_size` が `Resized` イベントを500msデバウンスして保存し、起動時に復元する
+- **データ保存先**: 設定・ユーザー・絵文字データは `~/Library/Application Support/jp.co.leaner.waigaya/` に保存（`slack-config.json`, `users.json`, `emojis.json`, `window-state.json`）。displayウィンドウの幅・高さは `display_window.rs` の `watch_resize` が `Resized` イベントを500msデバウンスして保存し、起動時に復元する。保存時は既存の `window-state.json` を読んでから幅・高さだけ差し替える（URL と比率を消さないため）
 - **ユーザーキャッシュは4フィールドだけ**: `users.json` と Rust 側の `user_cache` は `CachedUser`（name / real_name / display_name / image）に絞って持つ。users.list の生データは1人2KB近くあり、983人で1.9MB → 絞ると約220KBになる。`CachedUser::from_json` は Slack の user オブジェクトも旧形式の users.json も読めるので、古いファイルが残っていてもそのまま起動できる。`set_local_users_data` は件数だけ返す（以前は JSON 丸ごと IPC に載せていた）
 - **画像はサムネイルを先頭に置かない**: Slack のサムネイル（`thumb_480` 等）はファイル共有イベントの後に非同期で生成されるため、イベント到着時点では取得できないことがある。取得順は `url_private_download → url_private → thumb_480 → thumb_360` で、失敗したら次の候補に落ちる。`TextQueue.attachImages` は画像本体をキューに残さず Display へ転送するだけ
 - **表示設定は DisplayWindow 親で1回だけ読む**: `display-settings-update` イベントで再読込して props で配る。`MessageItem` ごとに setInterval で localStorage を読み直す構成には戻さない

@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate
+  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, PanelDragStart
 } from './types';
 
 /**
@@ -121,6 +121,39 @@ export const tauriAPI = {
     invoke('set_local_users_data'),
   setLocalEmojisData: (): Promise<{ success: boolean; data?: any; error?: string }> =>
     invoke('set_local_emojis_data'),
+
+  // 表示ウィンドウ（ブラウザペイン・境目ドラッグ）
+  getDisplayLayout: (): Promise<DisplayLayout> =>
+    invoke('get_display_layout'),
+  getBrowserUrl: (): Promise<string> =>
+    invoke('get_browser_url'),
+  setBrowserUrl: (url: string): Promise<string> =>
+    invoke('set_browser_url', { url }),
+  browserHistory: (action: 'back' | 'forward' | 'reload'): Promise<void> =>
+    invoke('browser_history', { action }),
+  onBrowserUrlChanged: (callback: (url: string) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<string>('browser-url-changed', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
+  // パネルの移動・リサイズ。mousedown はパネル側、以降の追跡は drag-surface 側
+  beginPanelDrag: (mode: 'move' | 'resize', offsetX: number, offsetY: number): Promise<void> =>
+    invoke('begin_panel_drag', { mode, offsetX, offsetY }),
+  previewPanelRect: (rect: PanelRect): Promise<void> =>
+    invoke('preview_panel_rect', { rect }),
+  endPanelDrag: (rect: PanelRect): Promise<void> =>
+    invoke('end_panel_drag', { rect }),
+  onPanelDragStart: (callback: (info: PanelDragStart) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<PanelDragStart>('panel-drag-start', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
 
   // 表示設定
   displaySettingsUpdate: (_settings: any): void => {

@@ -20,19 +20,6 @@
         "height": 1200,
         "resizable": true,
         "fullscreen": false
-      },
-      {
-        "label": "display",
-        "title": "Waigaya - 表示",
-        "url": "/display.html",
-        "width": 440,
-        "height": 600,
-        "x": 0,
-        "y": 0,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "resizable": true
       }
     ],
     "security": {

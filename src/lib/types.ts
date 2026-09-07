@@ -138,3 +138,29 @@ export interface TauriAPI {
   displaySettingsUpdate: (settings: any) => void;
   onDisplaySettingsUpdate: (callback: () => void) => () => void;
 }
+
+/** ブラウザの上に浮かせる Slack 表示パネルの位置とサイズ（ウィンドウ内の論理px） */
+export interface PanelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 表示ウィンドウの保存状態（Rust の WindowState に対応） */
+export interface DisplayLayout {
+  width: number;
+  height: number;
+  browserUrl: string;
+  panel: PanelRect;
+}
+
+/** パネルのドラッグ開始情報（Rust → drag-surface） */
+export interface PanelDragStart {
+  mode: 'move' | 'resize';
+  offsetX: number;   // パネル左上を基準にした、つかんだ位置
+  offsetY: number;
+  panel: PanelRect;
+  windowWidth: number;
+  windowHeight: number;
+}

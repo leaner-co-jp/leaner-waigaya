@@ -32,6 +32,8 @@ export default defineConfig({
       input: {
         control: './control.html',
         display: './display.html',
+        browserBar: './browser-bar.html',
+        dragSurface: './drag-surface.html',
       },
     },
     // Tauriのターゲット

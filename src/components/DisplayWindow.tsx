@@ -132,14 +132,32 @@ export const DisplayWindow: React.FC = () => {
   }, [])
 
   return (
-    <div className="m-0 p-0 bg-transparent h-screen border rounded-2xl border-gray-500 text-black overflow-hidden">
+    <div className="relative m-0 p-0 bg-transparent h-screen border rounded-2xl border-gray-500 text-black overflow-hidden">
+      {/* 見出しをつかむとパネルが動く。ウィンドウ自体はアドレスバーの空きでつかむ */}
       <div
-        data-tauri-drag-region
-        className="w-full bg-black text-white px-2 py-1 text-xs cursor-move flex items-center justify-between gap-2"
+        onMouseDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          tauriAPI.beginPanelDrag("move", e.clientX, e.clientY).catch(() => {})
+        }}
+        className="w-full bg-black text-white px-2 py-1 text-xs cursor-move flex items-center justify-between gap-2 select-none"
       >
         <span className="truncate">#{channelName}</span>
         {appVersion && <span className="shrink-0 text-gray-400">v{appVersion}</span>}
       </div>
+      {/* 右下の角でリサイズ */}
+      <div
+        onMouseDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          tauriAPI.beginPanelDrag("resize", e.clientX, e.clientY).catch(() => {})
+        }}
+        className="absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-10"
+        style={{
+          background:
+            "linear-gradient(135deg, transparent 50%, rgba(156,163,175,0.6) 50%, rgba(156,163,175,0.6) 60%, transparent 60%, transparent 75%, rgba(156,163,175,0.6) 75%, rgba(156,163,175,0.6) 85%, transparent 85%)",
+        }}
+      />
       <div className="flex flex-col overflow-hidden">
         <AnimatePresence>
           {messages.map((message) => (
