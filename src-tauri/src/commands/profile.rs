@@ -73,11 +73,16 @@ pub async fn export_profile(
         version: PROFILE_VERSION,
         slack_client_id: crate::oauth::resolve_client_id(&config.client_id),
         channels: config.channels.clone(),
-        // ページのタイトルは端末で開いた結果なので配布用 JSON には入れない
+        // 人が付けた名前が無ければページ自身のタイトルを name として固定する。
+        // 受け取った側は開く前から一覧に名前が出て、開いた後もその名前のままになる
         pages: state
             .pages
             .iter()
-            .map(|p| BrowserPage { title: p.title.clone(), url: p.url.clone(), document_title: String::new() })
+            .map(|p| BrowserPage {
+                title: if p.title.is_empty() { p.document_title.clone() } else { p.title.clone() },
+                url: p.url.clone(),
+                document_title: String::new(),
+            })
             .collect(),
         layout_mode: Some(state.layout_mode),
         display,
