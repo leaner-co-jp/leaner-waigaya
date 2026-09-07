@@ -181,7 +181,6 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         .position(0.0, 0.0)
         .decorations(false)
         .transparent(true)
-        .always_on_top(true)
         .resizable(true)
         .build()?;
 

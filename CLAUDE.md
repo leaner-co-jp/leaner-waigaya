@@ -29,7 +29,7 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 ### マルチウィンドウ構成
 
 - **controlウィンドウ** (`control.html` → `src/control-renderer.ts` → `ControlApp.tsx`): Slack接続管理、チャンネル選択、表示設定のUI
-- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。常に最前面、枠なし、透過。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
+- **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし、透過。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
   - `browser-view`: 外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
   - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する
   - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): Slack 表示。float のときだけ見出しの mousedown で移動、右下の角でリサイズを始める（`begin_drag`）
