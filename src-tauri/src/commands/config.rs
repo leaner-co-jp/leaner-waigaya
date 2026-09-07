@@ -24,10 +24,13 @@ pub async fn save_settings(
     storage: State<'_, StorageState>,
     slack: State<'_, SlackClientState>,
 ) -> Result<ConfigSaveResult, String> {
-    // SlackClientの設定も更新
-    slack.update_config(config.clone()).await;
+    // SlackClientの設定も更新。ディスクにはフロントの値をそのまま書かず、
+    // update_config が既存と混ぜた結果を書く（フロントは watched_channel_data や
+    // トークンを持たないことがあり、直書きすると消える）
+    slack.update_config(config).await;
+    let merged = slack.current_config().await;
 
-    match storage.save_config(&config) {
+    match storage.save_config(&merged) {
         Ok(()) => Ok(ConfigSaveResult {
             success: true,
             error: None,

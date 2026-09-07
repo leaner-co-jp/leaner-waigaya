@@ -13,9 +13,14 @@ use tauri::{AppHandle, Emitter, State};
 pub async fn slack_connect(
     config: SlackConfig,
     slack: State<'_, SlackClientState>,
+    storage: State<'_, StorageState>,
     app_handle: AppHandle,
 ) -> Result<SlackConnectionResult, String> {
     slack.update_config(config).await;
+    // 起動時の自動接続はここを通る。名前がまだ無いチャンネルを埋めて、
+    // 先に開いている Display の見出しへ知らせる
+    slack.fill_channel_names(&storage).await;
+    let _ = app_handle.emit("channel-updated", &slack.get_current_channel_name().await);
     Ok(slack.connect(app_handle).await)
 }
 
@@ -68,6 +73,7 @@ pub async fn slack_oauth_sign_in(
     let _ = app_handle.emit("oauth-signed-in", &config.team_name);
     // 設定 JSON から ID だけ入れたチャンネルは名前が無いので、サインインできた今埋める
     slack.fill_channel_names(&storage).await;
+    let _ = app_handle.emit("channel-updated", &slack.get_current_channel_name().await);
     Ok(slack.connect(app_handle).await)
 }
 

@@ -407,6 +407,25 @@ struct SlackClientInner {
     last_event_at: Option<std::time::SystemTime>,
 }
 
+impl SlackClientInner {
+    /// 表示パネルの見出しに出すチャンネル名を監視一覧から決め直す。
+    /// 先頭の監視チャンネルの名前（まだ名前が取れていなければ ID）、無ければ既定の "waigaya"
+    fn refresh_current_channel_name(&mut self) {
+        self.current_channel_name = self
+            .config
+            .channels
+            .first()
+            .map(|id| {
+                self.config
+                    .watched_channel_data
+                    .get(id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| id.clone())
+            })
+            .unwrap_or_else(|| "waigaya".to_string());
+    }
+}
+
 impl SlackClientState {
     pub fn new() -> Self {
         Self {
@@ -475,6 +494,7 @@ impl SlackClientState {
                 config.client_id
             },
         };
+        inner.refresh_current_channel_name();
     }
 
     /// サインアウト。ユーザートークン一式を消す（監視チャンネルは残す）
@@ -743,11 +763,7 @@ impl SlackClientState {
             inner.watched_channels.insert(channel_id.to_string());
             inner.config.channels = inner.watched_channels.iter().cloned().collect();
             inner.config.watched_channel_data.insert(channel_id.to_string(), channel_info.clone());
-
-            // 最初のチャンネルならチャンネル名を更新
-            if inner.watched_channels.len() == 1 {
-                inner.current_channel_name = channel_info.name.clone();
-            }
+            inner.refresh_current_channel_name();
         }
 
         log::info!("チャンネル監視追加完了: {}", channel_id);
@@ -776,10 +792,7 @@ impl SlackClientState {
         }
         inner.config.channels = inner.watched_channels.iter().cloned().collect();
         inner.config.watched_channel_data.remove(channel_id);
-
-        if inner.watched_channels.is_empty() {
-            inner.current_channel_name = "waigaya".to_string();
-        }
+        inner.refresh_current_channel_name();
         drop(inner);
 
         self.save_channel_settings(storage).await;
@@ -815,15 +828,12 @@ impl SlackClientState {
                     is_member: None,
                 });
             }
-            inner.current_channel_name = match ids.first() {
-                Some(first) => inner.config.watched_channel_data[first].name.clone(),
-                None => "waigaya".to_string(),
-            };
+            inner.refresh_current_channel_name();
         }
         self.save_channel_settings(storage).await;
     }
 
-    /// 名前が ID のまま（設定 JSON から入れただけ）のチャンネルを Slack に聞いて埋める。
+    /// 名前が無い、または ID のまま（設定 JSON から入れただけ）のチャンネルを Slack に聞いて埋める。
     /// トークンが無ければ何もしない
     pub async fn fill_channel_names(&self, storage: &crate::storage::StorageState) {
         let pending: Vec<String> = {
@@ -833,10 +843,16 @@ impl SlackClientState {
             }
             inner
                 .config
-                .watched_channel_data
-                .values()
-                .filter(|c| c.name == c.id)
-                .map(|c| c.id.clone())
+                .channels
+                .iter()
+                .filter(|id| {
+                    inner
+                        .config
+                        .watched_channel_data
+                        .get(*id)
+                        .map_or(true, |c| c.name == c.id)
+                })
+                .cloned()
                 .collect()
         };
         if pending.is_empty() {
@@ -851,9 +867,7 @@ impl SlackClientState {
             }
             let mut inner = self.inner.write().await;
             inner.config.watched_channel_data.insert(id.clone(), info.clone());
-            if inner.config.channels.first() == Some(&id) {
-                inner.current_channel_name = info.name.clone();
-            }
+            inner.refresh_current_channel_name();
             changed = true;
         }
         if changed {
