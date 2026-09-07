@@ -1,8 +1,18 @@
 export interface SlackConfig {
-  botToken: string;
-  appToken: string;
+  /** OAuth（Slack でサインイン）で取得したユーザートークン */
+  userToken?: string;
+  refreshToken?: string;
+  tokenExpiresAt?: number | null;
+  authedUserId?: string;
+  teamName?: string;
   channels?: string[];                    // 監視チャンネルID一覧
   watchedChannelData?: { [key: string]: SlackChannel }; // チャンネル詳細情報
+}
+
+export interface OAuthInfo {
+  clientIdConfigured: boolean;
+  redirectUrls: string[];
+  userScopes: string;
 }
 
 export interface SlackConnectionResult {

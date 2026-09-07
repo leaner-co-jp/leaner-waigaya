@@ -18,11 +18,11 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 前提条件: Node.js v20以上、Rust最新stable、Tauri v2の前提条件
 
-## Slack セットアップ（初回）
+## Slack セットアップ
 
-1. Slack App を作成し **Socket Mode** を有効化
-2. Bot Token（`xoxb-`）と App Token（`xapp-`）を取得
-3. アプリ起動後、controlウィンドウでトークンを入力して接続
+利用者は control ウィンドウの「Slack でサインイン」でブラウザ許可するだけ。管理者側の Slack アプリ準備（PKCE 有効化、Redirect URLs、User Token Scopes、Client ID の渡し方）は README の「Slack アプリの準備」を参照。Client ID は動かす側の固有情報なのでコードには書かず、リポジトリ直下の `.env`（git 管理外、雛形は `.env.example`）の `WAIGAYA_SLACK_CLIENT_ID` を `src-tauri/build.rs` がコンパイル時環境変数に流し、`oauth.rs` の `option_env!` で拾う。シェルの環境変数が既にあればそちらが優先。CI はリポジトリ変数で渡す。
+
+Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続はユーザートークンでのポーリングだけ。
 
 ## アーキテクチャ
 
@@ -45,7 +45,9 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 ### バックエンド（Rust: src-tauri/src/）
 
 - `lib.rs`: Tauriアプリセットアップとコマンド登録
-- `slack_client.rs`: Slack Socket Mode WebSocket接続、メッセージ受信、Web API呼び出し
+- `oauth.rs`: Slack OAuth（PKCE）。127.0.0.1 の一時 HTTP サーバーでリダイレクトを受け、`oauth.v2.access` でユーザートークンを取る。リフレッシュもここ
+- `slack_client.rs`: Slack Web API 呼び出し（チャンネル・ユーザー・絵文字・画像取得）と、メッセージ1件を表示側に流す `process_event`
+- `slack_client/poller.rs`: ユーザートークンでの `conversations.history` ポーリング。`connect()` がこれを起動し、`disconnect()` が止める
 - `storage.rs`: ローカル設定の永続化
 - `commands/slack.rs`, `commands/config.rs`: Tauriコマンド実装
 
@@ -62,10 +64,17 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 ### メッセージ表示フロー
 
-Slack WebSocket → Rust(`slack_client.rs`) → Tauriイベント emit → Control側 `TextQueue` に蓄積 → `display-slack-message` で Display へ → `DisplayWindow.tsx` でFramer Motionアニメーション付き表示。画像付きメッセージはテキストを先に `add-to-text-queue`、画像は非同期取得後 `message-images-ready` → `display-message-images-update` で追送（5秒タイムアウト）
+Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベント emit → Control側 `TextQueue` に蓄積 → `display-slack-message` で Display へ → `DisplayWindow.tsx` でFramer Motionアニメーション付き表示。画像付きメッセージはテキストを先に `add-to-text-queue`、画像は非同期取得後 `message-images-ready` → `display-message-images-update` で追送（5秒タイムアウト）
 
 ## Gotchas
 
+- **OAuth は PKCE 前提**: Slack アプリで PKCE を有効にすると `oauth.v2.access` に client_secret が要らず、`http://localhost:<port>` へのリダイレクトが「デスクトップ向け」として通る（PKCE 無しだと https 必須で localhost は登録できない）。PKCE 有効化は不可逆なので、以前 Socket Mode に使っていたアプリとは別に OAuth 用アプリを作った。デスクトップリダイレクトでは Bot スコープを要求できない（ユーザースコープのみ）
+- **リダイレクトのポートは固定**: Slack はワイルドカードポートを受け付けないので `oauth.rs` の `REDIRECT_PORTS`（41955, 41956）を Slack 側の Redirect URLs に全部登録しておく。片方が使用中なら次を試す。ポートを増やしたら Slack 側にも足すこと。ホスト名は Slack のドキュメントどおり `localhost` を使い、bind は 127.0.0.1
+- **カスタム URL スキームを使わない理由**: Tauri の deep-link は macOS では bundled して /Applications に置いたアプリでしか動かず dev モードで試せない。localhost サーバーなら dev でもそのまま動く
+- **ポーリングは「直近30件を毎回読む」方式**: `oldest` で新着だけ取ると既存メッセージへのリアクション変化を拾えないため、チャンネルごとに毎回 `conversations.history limit=30` を1回叩き、ts が前回より新しいものを新着、`reactions` の差分をリアクションイベント、`latest_reply` が進んだ親だけ `conversations.replies` でスレッド返信を取る。5秒間隔なので1チャンネル12回/分。内部アプリなので Tier 3（50+/分）が適用され、2025年5月の「非 Marketplace アプリは1回/分・15件」制限は当たらない。429 は Retry-After 秒だけ待つ
+- **history のメッセージは Events API のイベントと同じ形**: `poller.rs` は history の message オブジェクトを `SlackEvent` にデシリアライズして `channel` を足し、`process_event` に流す。subtype の扱い、メンション解決、画像追送、スレッド親の取得はここに集約されている。起動・終了通知や受信経路チェックは Socket Mode 撤去と一緒に無くした（ユーザートークンだと本人名義の投稿になるため `chat:write` も要求しない）
+- **接続イベント**: `slack-connected` / `slack-disconnected` / `slack-error`（String）/ `slack-warning`（String）/ `slack-debug`（String）。UI の接続状態は `connected` で true、`disconnected` / `error` で false。**接続は生きているが伝えたいこと**（一時的な取得失敗、レート制限、トークン更新）は `slack-warning` を使う。接続の生死と関係ない事象に `slack-error` を使うと、繋がっているのに UI が切断表示になる
+- **トークン更新の保存**: リフレッシュ後は `poller.rs` が `StorageState::save_config` で `slack-config.json` を書き直す。`update_config` は `user_token` が空なら OAuth 系フィールドを保持するので、フロントが古い config を投げても消えない。サインアウトは `clear_user_token` で明示的に消す
 - **macOS専用**: `transparent` + `macOSPrivateApi: true` はmacOSのみ有効。他OSでは透過表示が動作しない
 - **Auto-updater**: GitHub Releases の `latest.json` をエンドポイントとして自動更新。ビルド時は minisign 秘密鍵が必要（`tauri signer generate` で生成）。`ControlApp.tsx` が起動時にチェックし、更新があれば**同意を求めずダウンロード・適用して自動で再起動する**（古いバージョンが残ると多重起動の検知など新しい診断が効かないため）。失敗時は起動を止めず、バナーと再試行ボタンを出す
 - **ポート固定**: Vite は `1420` をstrict使用。`tauri:dev` 前に他プロセスが占有していると起動失敗する
@@ -80,21 +89,10 @@ Slack WebSocket → Rust(`slack_client.rs`) → Tauriイベント emit → Contr
 - **絵文字変換**: `emoji-converter.ts` の出力は HTML文字列。インナーHTMLとして描画するため、Slack API以外の入力を渡さないこと
 - **外部URLを開く**: `openUrl` from `@tauri-apps/plugin-opener`（Rust側 `tauri-plugin-opener = "2"` と対応）
 - **Slack message subtype**: `message` タイプイベントには `bot_message`/`message_changed`/`message_deleted` 等のsubtypeがある。`SlackEvent` 構造体に `subtype: Option<String>` フィールドが必要。subtype 付きは原則スキップするが、**画像付き投稿には必ず `file_share` が付く**ので、これと `thread_broadcast` は通常投稿として通す。ここを一律スキップにすると画像が一切出なくなる（v1.4.0〜v1.5.1 で実際に起きていた）
-- **デバッグログ経路**: Rust → フロントエンドのデバッグ情報は `socket-mode-debug`（String payload）イベント経由でLogViewerに届く
-- **受信ループを止めない**: Socket Mode の受信ループは ACK と Pong の送信だけを担当し、イベント本体の処理（`users.info` / `conversations.replies` / 画像取得）は mpsc 経由でワーカータスクに渡す。受信ループで Slack Web API を待つと（`HTTP_TIMEOUT` は30秒）後続イベントの ACK と Ping への Pong が遅れ、Slack 側で配信失敗と数えられる。ワーカーは再接続をまたいで1本だけなのでメッセージの到着順は保たれる。ヘルスチェックの `auth.test` も同じ理由で `tokio::spawn` に逃がしている
-- **Enable Events が勝手にオフになる**: Slack は60分の間にイベント配信の95%以上が失敗すると Event Subscriptions を自動で無効化してメールを送る。Socket Mode は WebSocket 接続が1本もないとイベントを配信できないため、誰もアプリを起動していない時間帯が長いとこれだけでも無効化されうる（アプリの不具合とは限らない）。Event Subscriptions 画面の Delayed Events は、ダウンタイム中に取りこぼしたイベントを24時間かけて再配信する機能。有効にすると起動直後に何時間も前のメッセージが流れ出すため、このアプリではオフのままにする
-- **接続の生死監視（Ping / スリープ復帰）**: 30秒ごとにこちらから Ping を送る。送信が失敗すれば経路が死んでいる。あわせて2つ見ている。(1) 何も受信しない状態が90秒続いたらハーフオープン（経路は死んだが RST が届かず `read` が永久に待つ状態）とみなして張り直す。イベント・Ping・Pong のどれでも「受信」に数えるので静かなチャンネルでも誤検知しない。(2) Ping タイマーの発火間隔を `SystemTime`（壁時計）で測り、90秒を超えて空いていたら OS がスリープしていたとみなして張り直す。`Instant` は単調時計でスリープ中に進まないが `SystemTime` は進むので、この差でスリープ復帰を検出できる（`NSWorkspace` 等の macOS API に依存せずに済む）。**Ping 側の interval は既定の Burst 挙動のままにする**——復帰直後に溜まった tick が即発火することが検出の速さにつながる。逆にヘルスチェック側は `MissedTickBehavior::Delay` にしてある（長時間スリープすると復帰時に `auth.test` を何十回も連打することになるため）
-- **ヘルスチェック**: Socket Modeループ内で5分ごとに `auth.test` を実行。失敗時は `socket-mode-warning` でLogViewerに警告を表示する（`auth.test` が落ちても WebSocket は生きているため、接続状態は落とさない）。応答待ちで受信ループを止めないよう `tokio::spawn` で実行する
-- **slack-last-event イベント**: メッセージ/リアクション受信時にemitされ、フロントエンドで「最後のイベント受信: X分前」を表示する。30分以上未受信の場合はEvent Subscriptions確認の警告を表示
-- **Slackエラー変換**: `translate_slack_error()` (slack_client.rs) が `socket_mode_not_enabled`/`invalid_auth`/`missing_scope` 等のエラーコードを日本語メッセージに変換
-- **Socket Mode 再接続イベント**: `socket-mode-connected` / `socket-mode-disconnected` / `socket-mode-reconnecting`（試行回数: number）/ `socket-mode-error`。UIの接続状態は `socket-mode-connected` で true、`disconnected`/`error` で false。**接続は生きているが伝えたいことは `socket-mode-warning`（String payload）を使う**（起動通知の投稿失敗、受信経路の異常など）。こちらは接続状態を落とさずLogViewerにwarnとして出るだけ。接続の生死と関係ない事象に `socket-mode-error` を使うと、繋がっているのにUIが切断表示になる
-- **起動通知と受信経路チェック**: Socket Mode が初めて確立したとき（プロセスにつき1回、再接続では投稿しない）、監視チャンネル全部に `OSユーザー名@ホスト名` を含む起動通知を投稿する。Bot Token に `chat:write` スコープが必要。投稿した `(channel, ts)` を `startup_probe` に覚えておき、15秒以内に Events API 経由で戻ってくるかを見る。戻ってこなければ「投稿は届いたのに受信が死んでいる」＝ Event Subscriptions が無効の可能性として `socket-mode-warning` で警告する。`chat.postMessage`（Web API）と Events API は別経路なので、両方通して初めて疎通と言える
-- **終了通知**: `disconnect()` の先頭で監視チャンネルに終了通知（💤）を投稿する。`lib.rs` の `RunEvent::Exit` から `block_on(disconnect())` で呼ばれるため、アプリ終了時にも通る（UIの切断ボタンからも同じ経路）。起動通知を投稿できたとき（`startup_announced`）だけ出し、投稿したらフラグを false に戻して二重投稿を防ぐ。**全チャンネル並列で投稿し全体3秒で打ち切る**——共有HTTPクライアントのタイムアウトは30秒なので、そのままだとアプリが閉じるまで最悪30秒待たされる。切断→再接続すると `startup_notified` は接続タスクごとのローカル変数なので起動通知が再度出て、「終了 → 起動」と対になる
-- **Bot User の投稿に bot_message subtype は付かない**: `bot_message` が付くのは Incoming Webhook 等の場合で、Bot Token で `chat.postMessage` した投稿は subtype なしの通常メッセージとして届く。自分の投稿の判定に subtype を使うと素通りするので、`startup_probe` に覚えた ts との一致で判定する。一致したら受信確認を取るだけで打ち切らず、起動通知も通常のメッセージとして画面に流す（自分のぶんも他人のぶんも表示される）
-- **Slack に送るテキストの絵文字**: Slack はメッセージ内の Unicode 絵文字をコロン記法に正規化して Events API で返すため、投稿時に 📡 と書いても受信時には `:satellite_antenna:` になる。`emoji-converter.ts` のマップは gemoji（GitHubの絵文字名）由来なので Slack 固有の名前は変換できず、`:satellite_antenna:` がそのまま表示される。さらに同じ名前が別の絵文字を指すこともある（`satellite` は Slack で 🛰️、gemoji で 📡）。アプリから投稿する文言には両方で一致する名前（`:wave:` `:tv:` `:rocket:` `:eyes:` `:white_check_mark:` など）を使う
-- **多重起動の検知**: Socket Mode の `hello` に含まれる `num_connections`（このアプリが張っている接続の総数）を `socket-mode-connections`（number payload）で通知する。2以上なら同じトークンで他のユーザーが起動しており、Slackはイベントを接続のどれか1つにしか配信しないためメッセージが分散する。判定できるのは接続確立時のみ（先に接続していた側は次の再接続まで気づけない）
+- **デバッグログ経路**: Rust → フロントエンドのデバッグ情報は `slack-debug`（String payload）イベント経由でLogViewerに届く
+- **slack-last-event イベント**: メッセージ/リアクション受信時にemitされ、フロントエンドで「最後の受信: X分前」を表示する。ポーリングでは静かなチャンネルで受信が無いのは正常なので警告は出さない
+- **Slackエラー変換**: `translate_slack_error()` (slack_client.rs) が `invalid_auth`/`token_expired`/`missing_scope` 等のエラーコードを日本語メッセージに変換
 - **画像追送イベント**: `message-images-ready`（Rust→Control）、`display-message-images-update`（Control→Display）。相関キーは `(channel, timestamp)` の組
-- **トークン更新タイミング**: `update_config` でトークンを変更しても、実行中の Socket Mode には即反映されない。次回の再接続（切断→接続、または自動再接続）から新トークンが使われる
 
 ## コーディング規約
 

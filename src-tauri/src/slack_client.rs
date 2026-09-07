@@ -5,19 +5,36 @@ use std::sync::{Arc, OnceLock};
 use tauri::Emitter;
 use tokio::sync::RwLock;
 
+mod poller;
+
 // === 型定義 (TypeScript types.ts に対応) ===
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SlackConfig {
     #[serde(default)]
-    pub bot_token: String,
-    #[serde(default)]
-    pub app_token: String,
-    #[serde(default)]
     pub channels: Vec<String>,
     #[serde(default)]
     pub watched_channel_data: HashMap<String, SlackChannel>,
+    /// OAuth（PKCE）で取得したユーザートークン（xoxp）
+    #[serde(default)]
+    pub user_token: String,
+    /// トークンローテーションが有効なときだけ入る
+    #[serde(default)]
+    pub refresh_token: String,
+    /// user_token の失効時刻（UNIX 秒）。None なら無期限
+    #[serde(default)]
+    pub token_expires_at: Option<u64>,
+    #[serde(default)]
+    pub authed_user_id: String,
+    #[serde(default)]
+    pub team_name: String,
+}
+
+impl SlackConfig {
+    pub fn has_user_token(&self) -> bool {
+        !self.user_token.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,17 +215,6 @@ impl CachedUser {
 struct AuthTestResponse {
     ok: bool,
     #[serde(default)]
-    user: Option<String>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ChatPostMessageResponse {
-    ok: bool,
-    #[serde(default)]
-    ts: Option<String>,
-    #[serde(default)]
     error: Option<String>,
 }
 
@@ -292,39 +298,13 @@ struct ReplyMessage {
     user: Option<String>,
 }
 
-// === Socket Mode 関連型 ===
-
-#[derive(Debug, Deserialize)]
-struct AppsConnectionsOpenResponse {
-    ok: bool,
-    url: Option<String>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SocketModeMessage {
-    #[serde(rename = "type")]
-    msg_type: Option<String>,
-    #[serde(default)]
-    reason: Option<String>,
-    envelope_id: Option<String>,
-    payload: Option<SocketModePayload>,
-    /// hello に含まれる、このアプリが現在張っている Socket Mode 接続の本数
-    #[serde(default)]
-    num_connections: Option<u32>,
-}
+// === イベント関連型 ===
 
 #[derive(Debug, Clone, Serialize)]
 struct MessageImagesReady {
     channel: String,
     timestamp: String,
     images: Vec<ImageData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SocketModePayload {
-    event: Option<SlackEvent>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -371,16 +351,10 @@ struct SlackReactionEvent {
 
 fn translate_slack_error(code: &str) -> String {
     match code {
-        "socket_mode_not_enabled" =>
-            "Socket Mode がオフになっています。Slack App の [Settings → Socket Mode] で有効化してください。",
-        "not_allowed_token_type" =>
-            "App Token（xapp-）が正しくありません。[Basic Information → App-Level Tokens] で connections:write スコープ付きトークンを生成してください。",
-        "invalid_auth" | "token_revoked" =>
-            "トークンが無効または失効しています。Slack App でトークンを再生成してください。",
+        "invalid_auth" | "token_revoked" | "token_expired" | "not_authed" =>
+            "トークンが無効または失効しています。もう一度 Slack でサインインしてください。",
         "missing_scope" =>
-            "connections:write スコープが不足しています。App-Level Tokens の設定を確認してください。",
-        "no_permission" =>
-            "権限がありません。Slack App の [Event Subscriptions] が有効か確認してください。",
+            "ユーザートークンに必要な権限がありません。Slack アプリの User Token Scopes を確認して再サインインしてください。",
         "account_inactive" =>
             "Slackアカウントが無効化されています。",
         _ => return format!("Slack APIエラー: {}", code),
@@ -389,25 +363,6 @@ fn translate_slack_error(code: &str) -> String {
 
 const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const IMAGE_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const MAX_BACKOFF_SECS: u64 = 60;
-/// イベント処理ワーカーのキュー長。ここまで滞留するのは Slack API 側が詰まっている状態。
-const EVENT_QUEUE_SIZE: usize = 512;
-/// 起動通知が Events API 経由で戻ってくるのを待つ時間。これを過ぎたら受信経路を疑う。
-const STARTUP_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-/// 終了通知の投稿を待つ上限。アプリ終了を長く待たせないよう短く打ち切る。
-const SHUTDOWN_NOTICE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-/// こちらから Ping を打つ間隔。送信が失敗すれば経路が死んでいることが分かる。
-const PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-/// 何も受信しない状態がこれを超えたら、RST が届かないハーフオープンとみなす。
-const RECV_SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(90);
-/// Ping タイマーの発火間隔が壁時計でこれを超えていたら、OSがスリープしていたとみなす。
-const SLEEP_DETECT_THRESHOLD: std::time::Duration = std::time::Duration::from_secs(90);
-
-enum SocketRetryOutcome {
-    ContinueReconnect,
-    BreakReconnect,
-}
-
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static IMAGE_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -431,40 +386,6 @@ fn image_http_client() -> &'static reqwest::Client {
 }
 
 /// 起動通知に載せる「誰が起動したか」。OSのユーザー名とホスト名で、マシン単位に区別できる。
-fn startup_identity() -> String {
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("LOGNAME"))
-        .unwrap_or_else(|_| "unknown".to_string());
-    let host = std::process::Command::new("hostname")
-        .arg("-s")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".to_string());
-    format!("{}@{}", user, host)
-}
-
-async fn check_token_valid(bot_token: &str) -> Result<(), String> {
-    let client = http_client();
-    let resp = client
-        .post("https://slack.com/api/auth.test")
-        .bearer_auth(bot_token)
-        .send()
-        .await
-        .map_err(|e| format!("ネットワークエラー: {}", e))?;
-    let r: AuthTestResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("レスポンス解析エラー: {}", e))?;
-    if r.ok {
-        Ok(())
-    } else {
-        Err(translate_slack_error(r.error.as_deref().unwrap_or("unknown")))
-    }
-}
-
 // === SlackClient 本体 ===
 
 pub struct SlackClientState {
@@ -478,15 +399,9 @@ struct SlackClientInner {
     user_cache: HashMap<String, CachedUser>,
     custom_emoji_cache: HashMap<String, String>,
     current_channel_name: String,
-    socket_cancel: Option<tokio::sync::watch::Sender<bool>>,
-    socket_task: Option<tokio::task::JoinHandle<()>>,
-    socket_generation: u64,
+    poll_cancel: Option<tokio::sync::watch::Sender<bool>>,
+    poll_task: Option<tokio::task::JoinHandle<()>>,
     last_event_at: Option<std::time::SystemTime>,
-    /// 起動通知として投稿した (channel, ts)。Events API 経由で戻ってきたら取り除く。
-    /// 残ったままなら投稿は届いたのに受信経路が死んでいる。
-    startup_probe: std::collections::HashSet<(String, String)>,
-    /// 起動通知を投稿できたか。終了通知はこれが true のときだけ出す。
-    startup_announced: bool,
 }
 
 impl SlackClientState {
@@ -499,12 +414,9 @@ impl SlackClientState {
                 user_cache: HashMap::new(),
                 custom_emoji_cache: HashMap::new(),
                 current_channel_name: "waigaya".to_string(),
-                socket_cancel: None,
-                socket_task: None,
-                socket_generation: 0,
+                poll_cancel: None,
+                poll_task: None,
                 last_event_at: None,
-                startup_probe: std::collections::HashSet::new(),
-                startup_announced: false,
             })),
         }
     }
@@ -518,16 +430,6 @@ impl SlackClientState {
             inner.watched_channels = config.channels.iter().cloned().collect();
         }
         inner.config = SlackConfig {
-            bot_token: if config.bot_token.is_empty() {
-                inner.config.bot_token.clone()
-            } else {
-                config.bot_token
-            },
-            app_token: if config.app_token.is_empty() {
-                inner.config.app_token.clone()
-            } else {
-                config.app_token
-            },
             channels: if config.channels.is_empty() {
                 inner.config.channels.clone()
             } else {
@@ -538,7 +440,48 @@ impl SlackClientState {
             } else {
                 config.watched_channel_data
             },
+            // OAuth 系は1組で差し替える（トークンだけ新しくて期限が古い、を避ける）
+            user_token: if config.user_token.is_empty() {
+                inner.config.user_token.clone()
+            } else {
+                config.user_token.clone()
+            },
+            refresh_token: if config.user_token.is_empty() {
+                inner.config.refresh_token.clone()
+            } else {
+                config.refresh_token.clone()
+            },
+            token_expires_at: if config.user_token.is_empty() {
+                inner.config.token_expires_at
+            } else {
+                config.token_expires_at
+            },
+            authed_user_id: if config.user_token.is_empty() {
+                inner.config.authed_user_id.clone()
+            } else {
+                config.authed_user_id.clone()
+            },
+            team_name: if config.user_token.is_empty() {
+                inner.config.team_name.clone()
+            } else {
+                config.team_name.clone()
+            },
         };
+    }
+
+    /// サインアウト。ユーザートークン一式を消す（監視チャンネルは残す）
+    pub async fn clear_user_token(&self) -> SlackConfig {
+        let mut inner = self.inner.write().await;
+        inner.config.user_token.clear();
+        inner.config.refresh_token.clear();
+        inner.config.token_expires_at = None;
+        inner.config.authed_user_id.clear();
+        inner.config.team_name.clear();
+        inner.config.clone()
+    }
+
+    pub async fn current_config(&self) -> SlackConfig {
+        self.inner.read().await.config.clone()
     }
 
     pub async fn get_current_channel_name(&self) -> String {
@@ -548,151 +491,63 @@ impl SlackClientState {
     // --- 接続管理 ---
 
     pub async fn test_connection(&self) -> SlackConnectionResult {
-        let inner = self.inner.read().await;
-        let bot_token = inner.config.bot_token.clone();
-        let app_token = inner.config.app_token.clone();
-        drop(inner);
-
-        if bot_token.is_empty() || app_token.is_empty() {
+        let user_token = self.inner.read().await.config.user_token.clone();
+        if user_token.is_empty() {
             return SlackConnectionResult {
                 success: false,
-                error: Some("Bot Token と App Token が必要です".to_string()),
+                error: Some("Slack にサインインしていません".to_string()),
             };
         }
-
-        // Bot Token テスト
-        match self.auth_test(&bot_token).await {
-            Ok(resp) => {
-                if !resp.ok {
-                    return SlackConnectionResult {
-                        success: false,
-                        error: Some(format!("Bot Token認証失敗: {}", resp.error.unwrap_or_default())),
-                    };
-                }
-                log::info!("Bot Token認証成功: {:?}", resp.user);
-            }
-            Err(e) => {
-                return SlackConnectionResult {
-                    success: false,
-                    error: Some(format!("Bot Token認証エラー: {}", e)),
-                };
-            }
-        }
-
-        // App Token 形式チェック
-        if !app_token.starts_with("xapp-") {
-            return SlackConnectionResult {
+        match self.auth_test(&user_token).await {
+            Ok(resp) if resp.ok => SlackConnectionResult { success: true, error: None },
+            Ok(resp) => SlackConnectionResult {
                 success: false,
-                error: Some("App Tokenは 'xapp-' で始まる必要があります".to_string()),
-            };
-        }
-
-        // Socket Mode 接続テスト
-        match self.test_socket_mode(&app_token).await {
-            Ok(_) => SlackConnectionResult {
-                success: true,
-                error: None,
+                error: Some(format!(
+                    "認証失敗: {}",
+                    translate_slack_error(resp.error.as_deref().unwrap_or("unknown"))
+                )),
             },
             Err(e) => SlackConnectionResult {
                 success: false,
-                error: Some(format!("Socket Mode接続テスト失敗: {}", e)),
+                error: Some(format!("接続エラー: {}", e)),
             },
         }
     }
 
+    /// ユーザートークンでポーリングを始める。走っているものがあれば止めてから張り直す
     pub async fn connect(&self, app_handle: tauri::AppHandle) -> SlackConnectionResult {
-        let inner = self.inner.read().await;
-        let bot_token = inner.config.bot_token.clone();
-        let app_token = inner.config.app_token.clone();
-        drop(inner);
-
-        if bot_token.is_empty() || app_token.is_empty() {
+        if !self.inner.read().await.config.has_user_token() {
             return SlackConnectionResult {
                 success: false,
-                error: Some("Bot Token と App Token が必要です".to_string()),
+                error: Some("Slack にサインインしていません".to_string()),
             };
         }
-
-        // Bot Token 認証テスト
-        match self.auth_test(&bot_token).await {
-            Ok(resp) => {
-                if !resp.ok {
-                    return SlackConnectionResult {
-                        success: false,
-                        error: Some(format!("Bot Token認証失敗: {}", resp.error.unwrap_or_default())),
-                    };
-                }
-                log::info!("Bot Token認証成功");
-            }
-            Err(e) => {
-                return SlackConnectionResult {
-                    success: false,
-                    error: Some(format!("接続エラー: {}", e)),
-                };
-            }
-        }
-
-        // Socket Mode 接続を非同期で開始
-        let inner_clone = self.inner.clone();
-        let app_handle_clone = app_handle.clone();
-        let app_handle_for_error = app_handle.clone();
-        let app_token_clone = app_token.clone();
-        let bot_token_clone = bot_token.clone();
-
-        // 既存のSocket接続をキャンセル・タスクを強制停止
-        {
-            let mut inner = self.inner.write().await;
-            if let Some(cancel) = inner.socket_cancel.take() {
-                let _ = cancel.send(true);
-            }
-            if let Some(handle) = inner.socket_task.take() {
-                handle.abort();
-            }
-        }
+        self.stop_polling().await;
 
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-        let generation = {
-            let mut inner = self.inner.write().await;
-            inner.socket_generation = inner.socket_generation.wrapping_add(1);
-            inner.socket_generation
-        };
+        let inner_clone = self.inner.clone();
         let handle = tokio::spawn(async move {
-            if let Err(e) = Self::run_socket_mode(
-                inner_clone,
-                app_handle_clone,
-                app_token_clone,
-                bot_token_clone,
-                cancel_rx,
-                generation,
-            ).await {
-                log::warn!("Socket Mode接続失敗（基本機能は利用可能）: {}", e);
-                let _ = app_handle_for_error.emit("socket-mode-error", e.to_string());
-            }
+            Self::run_polling(inner_clone, app_handle, cancel_rx).await;
         });
-        {
-            let mut inner = self.inner.write().await;
-            inner.socket_cancel = Some(cancel_tx);
-            inner.socket_task = Some(handle);
-        }
+        let mut inner = self.inner.write().await;
+        inner.poll_cancel = Some(cancel_tx);
+        inner.poll_task = Some(handle);
+        SlackConnectionResult { success: true, error: None }
+    }
 
-        SlackConnectionResult {
-            success: true,
-            error: None,
+    async fn stop_polling(&self) {
+        let mut inner = self.inner.write().await;
+        if let Some(cancel) = inner.poll_cancel.take() {
+            let _ = cancel.send(true);
+        }
+        if let Some(handle) = inner.poll_task.take() {
+            handle.abort();
         }
     }
 
     pub async fn disconnect(&self) {
-        // 接続を切る前に監視終了を知らせる（ロックを取る前に済ませる）
-        self.announce_shutdown().await;
-
-        let mut inner = self.inner.write().await;
-        if let Some(cancel) = inner.socket_cancel.take() {
-            let _ = cancel.send(true);
-        }
-        if let Some(handle) = inner.socket_task.take() {
-            handle.abort();
-        }
-        inner.is_connected = false;
+        self.stop_polling().await;
+        self.inner.write().await.is_connected = false;
         log::info!("Slack切断完了");
     }
 
@@ -712,39 +567,16 @@ impl SlackClientState {
             .map_err(|e| format!("レスポンス解析エラー: {}", e))
     }
 
-    async fn test_socket_mode(&self, app_token: &str) -> Result<(), String> {
-        let client = http_client();
-        let resp = client
-            .post("https://slack.com/api/apps.connections.open")
-            .bearer_auth(app_token)
-            .send()
-            .await
-            .map_err(|e| format!("HTTP通信エラー: {}", e))?;
-
-        let result: AppsConnectionsOpenResponse = resp
-            .json()
-            .await
-            .map_err(|e| format!("レスポンス解析エラー: {}", e))?;
-
-        if result.ok {
-            log::info!("Socket Mode接続テスト成功");
-            Ok(())
-        } else {
-            let code = result.error.as_deref().unwrap_or("unknown");
-            Err(translate_slack_error(code))
-        }
-    }
-
     pub async fn get_channel_list(&self) -> ChannelListResult {
         let inner = self.inner.read().await;
-        let bot_token = inner.config.bot_token.clone();
+        let bot_token = inner.config.user_token.clone();
         drop(inner);
 
         if bot_token.is_empty() {
             return ChannelListResult {
                 success: false,
                 channels: None,
-                error: Some("Bot Tokenが設定されていません".to_string()),
+                error: Some("Slack にサインインしていません".to_string()),
             };
         }
 
@@ -825,7 +657,7 @@ impl SlackClientState {
 
     pub async fn get_channel_info(&self, channel_id: &str) -> SlackChannel {
         let inner = self.inner.read().await;
-        let bot_token = inner.config.bot_token.clone();
+        let bot_token = inner.config.user_token.clone();
         drop(inner);
 
         if bot_token.is_empty() {
@@ -974,11 +806,11 @@ impl SlackClientState {
 
     pub async fn fetch_all_users(&self) -> Result<(usize, serde_json::Value), String> {
         let inner = self.inner.read().await;
-        let bot_token = inner.config.bot_token.clone();
+        let bot_token = inner.config.user_token.clone();
         drop(inner);
 
         if bot_token.is_empty() {
-            return Err("Bot Tokenが設定されていません".to_string());
+            return Err("Slack にサインインしていません".to_string());
         }
 
         let client = http_client();
@@ -1041,14 +873,14 @@ impl SlackClientState {
 
     pub async fn get_custom_emojis(&self) -> EmojiListResult {
         let inner = self.inner.read().await;
-        let bot_token = inner.config.bot_token.clone();
+        let bot_token = inner.config.user_token.clone();
         drop(inner);
 
         if bot_token.is_empty() {
             return EmojiListResult {
                 success: false,
                 emojis: None,
-                error: Some("Bot Tokenが設定されていません".to_string()),
+                error: Some("Slack にサインインしていません".to_string()),
             };
         }
 
@@ -1149,452 +981,6 @@ impl SlackClientState {
         }
     }
 
-    // --- Socket Mode ---
-
-    async fn backoff_wait(
-        cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
-        secs: u64,
-    ) -> bool {
-        tokio::select! {
-            _ = tokio::time::sleep(tokio::time::Duration::from_secs(secs)) => false,
-            _ = cancel_rx.changed() => *cancel_rx.borrow(),
-        }
-    }
-
-    /// 再接続ループ内の接続失敗を処理。初回試行のみ `Err` を返して呼び出し元へ伝播する。
-    async fn on_socket_connect_failure(
-        inner: &Arc<RwLock<SlackClientInner>>,
-        cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
-        backoff_secs: &mut u64,
-        reconnect_attempt: u32,
-        err: String,
-    ) -> Result<SocketRetryOutcome, String> {
-        log::warn!("{}", err);
-        if reconnect_attempt == 1 {
-            return Err(err);
-        }
-        inner.write().await.is_connected = false;
-        if Self::backoff_wait(cancel_rx, *backoff_secs).await {
-            return Ok(SocketRetryOutcome::BreakReconnect);
-        }
-        *backoff_secs = (*backoff_secs * 2).min(MAX_BACKOFF_SECS);
-        Ok(SocketRetryOutcome::ContinueReconnect)
-    }
-
-    async fn run_socket_mode(
-        inner: Arc<RwLock<SlackClientInner>>,
-        app_handle: tauri::AppHandle,
-        app_token: String,
-        bot_token: String,
-        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
-        generation: u64,
-    ) -> Result<(), String> {
-        use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::tungstenite::Message;
-
-        #[derive(PartialEq)]
-        enum SocketInnerExit {
-            Cancelled,
-            LinkDisabled,
-            Disconnected,
-        }
-
-        log::info!("Socket Mode接続開始...");
-
-        // イベント処理はワーカーに分離し、受信ループは ACK と Pong に専念させる。
-        // Slack Web API の応答待ちで受信が止まると、後続イベントの ACK と Ping への
-        // Pong が遅れ、Slack 側で配信失敗と数えられて Event Subscriptions を切られる。
-        // ワーカーは再接続をまたいで 1 本だけなので、メッセージの到着順は保たれる。
-        // run_socket_mode を抜けると event_tx が drop され、ワーカーは残りを処理して終わる。
-        let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<SlackEvent>(EVENT_QUEUE_SIZE);
-        {
-            let bot_token = bot_token.clone();
-            let inner = inner.clone();
-            let app_handle = app_handle.clone();
-            tokio::spawn(async move {
-                while let Some(event) = event_rx.recv().await {
-                    Self::process_event(&event, &bot_token, &inner, &app_handle).await;
-                }
-            });
-        }
-
-        let mut backoff_secs: u64 = 1;
-        let mut reconnect_attempt: u32 = 0;
-        // 起動通知を投稿したか。再接続をまたいで持ち回る。
-        let mut startup_notified = false;
-
-        'reconnect: loop {
-            if *cancel_rx.borrow() {
-                log::info!("Socket Mode: キャンセル済みのため終了");
-                break 'reconnect;
-            }
-
-            reconnect_attempt += 1;
-            if reconnect_attempt > 1 {
-                log::info!("Socket Mode再接続試行: {}回目", reconnect_attempt);
-                let _ = app_handle.emit("socket-mode-reconnecting", reconnect_attempt);
-            }
-
-            // WebSocket URLを取得
-            let client = http_client();
-            let resp = match client
-                .post("https://slack.com/api/apps.connections.open")
-                .bearer_auth(&app_token)
-                .send()
-                .await
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    match Self::on_socket_connect_failure(
-                        &inner,
-                        &mut cancel_rx,
-                        &mut backoff_secs,
-                        reconnect_attempt,
-                        format!("apps.connections.open HTTP通信エラー: {}", e),
-                    )
-                    .await
-                    {
-                        Err(e) => return Err(e),
-                        Ok(SocketRetryOutcome::BreakReconnect) => break 'reconnect,
-                        Ok(SocketRetryOutcome::ContinueReconnect) => continue 'reconnect,
-                    }
-                }
-            };
-
-            let result: AppsConnectionsOpenResponse = match resp.json().await {
-                Ok(r) => r,
-                Err(e) => {
-                    match Self::on_socket_connect_failure(
-                        &inner,
-                        &mut cancel_rx,
-                        &mut backoff_secs,
-                        reconnect_attempt,
-                        format!("apps.connections.open レスポンス解析エラー: {}", e),
-                    )
-                    .await
-                    {
-                        Err(e) => return Err(e),
-                        Ok(SocketRetryOutcome::BreakReconnect) => break 'reconnect,
-                        Ok(SocketRetryOutcome::ContinueReconnect) => continue 'reconnect,
-                    }
-                }
-            };
-
-            if !result.ok {
-                let code = result.error.as_deref().unwrap_or("unknown");
-                let err = translate_slack_error(code);
-                match Self::on_socket_connect_failure(
-                    &inner,
-                    &mut cancel_rx,
-                    &mut backoff_secs,
-                    reconnect_attempt,
-                    format!("apps.connections.open APIエラー: {}", err),
-                )
-                .await
-                {
-                    Err(e) => return Err(e),
-                    Ok(SocketRetryOutcome::BreakReconnect) => break 'reconnect,
-                    Ok(SocketRetryOutcome::ContinueReconnect) => continue 'reconnect,
-                }
-            }
-
-            let ws_url = match result.url {
-                Some(url) => url,
-                None => {
-                    match Self::on_socket_connect_failure(
-                        &inner,
-                        &mut cancel_rx,
-                        &mut backoff_secs,
-                        reconnect_attempt,
-                        "WebSocket URLが取得できません".to_string(),
-                    )
-                    .await
-                    {
-                        Err(e) => return Err(e),
-                        Ok(SocketRetryOutcome::BreakReconnect) => break 'reconnect,
-                        Ok(SocketRetryOutcome::ContinueReconnect) => continue 'reconnect,
-                    }
-                }
-            };
-            log::info!("Socket Mode WebSocket URL取得成功");
-
-            let (ws_stream, _) = match tokio::time::timeout(
-                HTTP_TIMEOUT,
-                tokio_tungstenite::connect_async(&ws_url),
-            )
-            .await
-            {
-                Ok(Ok(stream)) => stream,
-                Ok(Err(e)) => {
-                    match Self::on_socket_connect_failure(
-                        &inner,
-                        &mut cancel_rx,
-                        &mut backoff_secs,
-                        reconnect_attempt,
-                        format!("WebSocket接続エラー: {}", e),
-                    )
-                    .await
-                    {
-                        Err(e) => return Err(e),
-                        Ok(SocketRetryOutcome::BreakReconnect) => break 'reconnect,
-                        Ok(SocketRetryOutcome::ContinueReconnect) => continue 'reconnect,
-                    }
-                }
-                Err(_) => {
-                    match Self::on_socket_connect_failure(
-                        &inner,
-                        &mut cancel_rx,
-                        &mut backoff_secs,
-                        reconnect_attempt,
-                        "WebSocket接続タイムアウト".to_string(),
-                    )
-                    .await
-                    {
-                        Err(e) => return Err(e),
-                        Ok(SocketRetryOutcome::BreakReconnect) => break 'reconnect,
-                        Ok(SocketRetryOutcome::ContinueReconnect) => continue 'reconnect,
-                    }
-                }
-            };
-
-            log::info!("Socket Mode WebSocket接続成功");
-            backoff_secs = 1;
-            reconnect_attempt = 0;
-            inner.write().await.is_connected = true;
-            let _ = app_handle.emit("socket-mode-connected", ());
-
-            // 監視チャンネル一覧をデバッグ情報として通知
-            let watched_channels_snapshot: Vec<String> = {
-                let r = inner.read().await;
-                let mut v: Vec<String> = r.watched_channels.iter().cloned().collect();
-                v.sort();
-                v
-            };
-            let watched_count = watched_channels_snapshot.len();
-            let channel_ids_str = if watched_count == 0 {
-                "なし ← チャンネルを追加してください".to_string()
-            } else {
-                watched_channels_snapshot.join(", ")
-            };
-            let _ = app_handle.emit(
-                "socket-mode-debug",
-                format!("監視チャンネル: {}件 [{}]", watched_count, channel_ids_str),
-            );
-
-            let (mut write, mut read) = ws_stream.split();
-            let mut health_interval = tokio::time::interval(tokio::time::Duration::from_secs(300));
-            // スリープで溜まった分を復帰時にまとめて発火させない（auth.test の連打になる）
-            health_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            health_interval.tick().await;
-            // Ping 側は既定の Burst のまま。溜まった tick が復帰直後にすぐ来ることが
-            // スリープ検出に都合がいい。
-            let mut ping_interval = tokio::time::interval(PING_INTERVAL);
-            ping_interval.tick().await;
-            // 経路の生死を測るための基準。Instant は単調時計なのでスリープ中は進まず、
-            // SystemTime は壁時計なので進む。この差でスリープ復帰を見分ける。
-            let mut last_recv = std::time::Instant::now();
-            let mut last_ping_wall = std::time::SystemTime::now();
-
-            let mut exit_reason = SocketInnerExit::Disconnected;
-
-            'inner: loop {
-            tokio::select! {
-                _ = ping_interval.tick() => {
-                    // スリープ復帰の検出。単調時計は止まっていても壁時計は進むので、
-                    // 発火間隔が想定より大きく空いていればその間 OS が止まっていた。
-                    // ネットワークも落ちているため接続は死んでいるとみなして張り直す。
-                    let now_wall = std::time::SystemTime::now();
-                    let wall_gap = now_wall.duration_since(last_ping_wall).unwrap_or_default();
-                    last_ping_wall = now_wall;
-                    if wall_gap > SLEEP_DETECT_THRESHOLD {
-                        log::info!("壁時計が {}秒 進んでいる。スリープ復帰とみなして接続を張り直す", wall_gap.as_secs());
-                        let _ = app_handle.emit(
-                            "socket-mode-debug",
-                            format!("🔄 スリープ復帰を検出（{}秒）。接続を張り直します", wall_gap.as_secs()),
-                        );
-                        break 'inner;
-                    }
-
-                    // 経路が死んでも RST が届かないことがある。その場合 read は
-                    // 永久に待つだけなので、受信が途絶えたことで見切りをつける。
-                    let silence = last_recv.elapsed();
-                    if silence > RECV_SILENCE_LIMIT {
-                        log::warn!("{}秒 なにも受信していない。接続を張り直す", silence.as_secs());
-                        let _ = app_handle.emit(
-                            "socket-mode-debug",
-                            format!("🔄 {}秒 受信がないため接続を張り直します", silence.as_secs()),
-                        );
-                        break 'inner;
-                    }
-
-                    if let Err(e) = write.send(Message::Ping(Vec::new().into())).await {
-                        log::warn!("Ping送信エラー: {}", e);
-                        break 'inner;
-                    }
-                }
-                _ = health_interval.tick() => {
-                    // auth.test の応答待ちで受信ループを止めない
-                    let bot_token = bot_token.clone();
-                    let app_handle = app_handle.clone();
-                    tokio::spawn(async move {
-                        match check_token_valid(&bot_token).await {
-                            Ok(()) => {
-                                let _ = app_handle.emit("socket-mode-debug", "ヘルスチェック OK（トークン有効）");
-                            }
-                            Err(msg) => {
-                                log::warn!("ヘルスチェック失敗: {}", msg);
-                                // auth.test が落ちても WebSocket は生きている。socket-mode-error だと
-                                // 一時的なネットワークエラーで繋がったままUIが切断表示になる。
-                                let _ = app_handle.emit("socket-mode-warning", format!("⚠️ ヘルスチェック失敗: {}", msg));
-                            }
-                        }
-                    });
-                }
-                _ = cancel_rx.changed() => {
-                    if *cancel_rx.borrow() {
-                        log::info!("Socket Mode接続をキャンセル");
-                        exit_reason = SocketInnerExit::Cancelled;
-                        let _ = write.send(Message::Close(None)).await;
-                        let _ = app_handle.emit("socket-mode-disconnected", ());
-                        break 'inner;
-                    }
-                }
-                msg = read.next() => {
-                    // 中身が何であれ受信できている間は経路が生きている
-                    if msg.is_some() {
-                        last_recv = std::time::Instant::now();
-                    }
-                    match msg {
-                        Some(Ok(Message::Text(text))) => {
-                            if let Ok(socket_msg) = serde_json::from_str::<SocketModeMessage>(&text) {
-                                // ACK を送信
-                                if let Some(ref envelope_id) = socket_msg.envelope_id {
-                                    let ack = serde_json::json!({"envelope_id": envelope_id});
-                                    if let Err(e) = write.send(Message::Text(ack.to_string().into())).await {
-                                        log::error!("ACK送信エラー: {}", e);
-                                    }
-                                }
-
-                                // 診断: 受信したSocket Modeメッセージタイプをログ
-                                let msg_type_str = socket_msg.msg_type.as_deref().unwrap_or("unknown");
-                                log::info!("Socket Mode受信: type={}", msg_type_str);
-                                // hello 自体は socket-mode-connected で通知済みのため debug emit は不要。
-                                // 代わりに接続数を通知する（同一トークンでの多重起動検知）
-                                if msg_type_str == "hello" {
-                                    let conns = socket_msg.num_connections.unwrap_or(1);
-                                    if conns > 1 {
-                                        log::warn!("同一アプリで Socket Mode 接続が {} 本張られています", conns);
-                                    }
-                                    let _ = app_handle.emit("socket-mode-connections", conns);
-
-                                    // 起動通知はプロセスにつき 1 回だけ。Slack は数時間ごとに
-                                    // refresh を要求してくるので、再接続のたびに投稿すると連投になる。
-                                    if !startup_notified {
-                                        startup_notified = true;
-                                        let bot_token = bot_token.clone();
-                                        let inner = inner.clone();
-                                        let app_handle = app_handle.clone();
-                                        tokio::spawn(async move {
-                                            Self::announce_startup(&bot_token, &inner, &app_handle, conns).await;
-                                        });
-                                    }
-                                } else {
-                                    let _ = app_handle.emit("socket-mode-debug", format!("受信: type={}", msg_type_str));
-                                }
-
-                                if socket_msg.msg_type.as_deref() == Some("disconnect") {
-                                    let reason = socket_msg.reason.as_deref().unwrap_or("unknown");
-                                    log::info!("Socket Mode disconnect: reason={}", reason);
-                                    match reason {
-                                        "link_disabled" => {
-                                            exit_reason = SocketInnerExit::LinkDisabled;
-                                            let _ = app_handle.emit(
-                                                "socket-mode-error",
-                                                "App Tokenが無効化されました（link_disabled）。トークンを再生成してください。",
-                                            );
-                                            break 'inner;
-                                        }
-                                        "warning" | "refresh_requested" => {
-                                            break 'inner;
-                                        }
-                                        _ => break 'inner,
-                                    }
-                                }
-
-                                // events_api はワーカーに渡して即座に受信へ戻る。
-                                // ここで Slack Web API を待つと後続イベントの ACK と
-                                // Ping への Pong が遅れ、Slack 側で配信失敗と数えられる。
-                                if socket_msg.msg_type.as_deref() == Some("events_api") {
-                                    if let Some(payload) = socket_msg.payload {
-                                        if let Some(event) = payload.event {
-                                            if let Err(e) = event_tx.try_send(event) {
-                                                log::warn!("イベントキューが詰まったため破棄: {}", e);
-                                                let _ = app_handle.emit(
-                                                    "socket-mode-debug",
-                                                    "⚠️ イベント処理が追いつかずメッセージを破棄しました",
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Some(Ok(Message::Ping(data))) => {
-                            if let Err(e) = write.send(Message::Pong(data)).await {
-                                log::error!("Pong送信エラー: {}", e);
-                            }
-                        }
-                        Some(Ok(Message::Close(_))) => {
-                            log::info!("Socket Mode WebSocket接続クローズ");
-                            break 'inner;
-                        }
-                        Some(Err(e)) => {
-                            log::error!("WebSocket受信エラー: {}", e);
-                            break 'inner;
-                        }
-                        None => {
-                            log::info!("WebSocketストリーム終了");
-                            break 'inner;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            }
-
-            inner.write().await.is_connected = false;
-            if !matches!(exit_reason, SocketInnerExit::Cancelled) {
-                let _ = app_handle.emit("socket-mode-disconnected", ());
-            }
-
-            match exit_reason {
-                SocketInnerExit::Cancelled | SocketInnerExit::LinkDisabled => {
-                    break 'reconnect;
-                }
-                SocketInnerExit::Disconnected => {
-                    if *cancel_rx.borrow() {
-                        break 'reconnect;
-                    }
-                    if Self::backoff_wait(&mut cancel_rx, backoff_secs).await {
-                        break 'reconnect;
-                    }
-                    backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
-                    continue 'reconnect;
-                }
-            }
-        }
-
-        {
-            let mut inner_guard = inner.write().await;
-            inner_guard.is_connected = false;
-            if inner_guard.socket_generation == generation {
-                inner_guard.socket_cancel = None;
-                inner_guard.socket_task = None;
-            }
-        }
-        Ok(())
-    }
-
     /// Slack画像をダウンロードしてdata URLに変換
     /// Slackのファイル URLは302リダイレクトでCDNに転送される。
     /// リダイレクト時にAuthorizationヘッダーが別ホストに転送されないため、
@@ -1663,171 +1049,8 @@ impl SlackClientState {
         }
     }
 
-    /// 監視終了を監視チャンネルに知らせる。起動通知を出せたときだけ投稿する。
-    /// アプリ終了時にも通るので、投稿できなくても終了を待たせないよう短く打ち切る。
-    async fn announce_shutdown(&self) {
-        let (bot_token, channels) = {
-            let r = self.inner.read().await;
-            if !r.startup_announced {
-                return;
-            }
-            let channels: Vec<String> = r.watched_channels.iter().cloned().collect();
-            (r.config.bot_token.clone(), channels)
-        };
-        if channels.is_empty() {
-            return;
-        }
-        // disconnect が二度通っても投稿は一度きりにする
-        self.inner.write().await.startup_announced = false;
-
-        let text = format!(":zzz: {} が Waigaya の監視を終了しました", startup_identity());
-        let posts = channels.iter().map(|channel| {
-            let bot_token = bot_token.as_str();
-            let text = text.as_str();
-            async move {
-                (
-                    channel.clone(),
-                    Self::post_message(bot_token, channel, text).await,
-                )
-            }
-        });
-
-        match tokio::time::timeout(
-            SHUTDOWN_NOTICE_TIMEOUT,
-            futures_util::future::join_all(posts),
-        )
-        .await
-        {
-            Ok(results) => {
-                for (channel, result) in results {
-                    match result {
-                        Ok(_) => log::info!("終了通知を投稿: ch={}", channel),
-                        Err(e) => log::warn!("終了通知の投稿に失敗: ch={} {}", channel, e),
-                    }
-                }
-            }
-            Err(_) => log::warn!("終了通知の投稿がタイムアウトしました（終了を優先）"),
-        }
-    }
-
-    /// 起動通知を監視チャンネル全部に投稿し、それが Events API 経由で戻ってくるか確かめる。
-    /// chat.postMessage が通っても Event Subscriptions が切られていればイベントは戻ってこない。
-    /// 投稿（Web API）と受信（Events API）は別経路なので、両方を通して初めて疎通と言える。
-    async fn announce_startup(
-        bot_token: &str,
-        inner: &Arc<RwLock<SlackClientInner>>,
-        app_handle: &tauri::AppHandle,
-        connections: u32,
-    ) {
-        let channels: Vec<String> = {
-            let r = inner.read().await;
-            r.watched_channels.iter().cloned().collect()
-        };
-        if channels.is_empty() {
-            return;
-        }
-
-        let conn_note = if connections > 1 {
-            format!(" / 接続 {}本目", connections)
-        } else {
-            String::new()
-        };
-        let text = format!(
-            ":wave: {} が Waigaya を起動しました（v{}{}）",
-            startup_identity(),
-            env!("CARGO_PKG_VERSION"),
-            conn_note
-        );
-
-        // 直列だとチャンネル数 × 最大30秒待つことになるので、終了通知と同じく並列に投げる
-        let posts = channels.iter().map(|channel| {
-            let text = text.as_str();
-            async move { (channel.clone(), Self::post_message(bot_token, channel, text).await) }
-        });
-        let results = futures_util::future::join_all(posts).await;
-
-        let mut posted = 0usize;
-        for (channel, result) in results {
-            match result {
-                Ok(ts) => {
-                    inner.write().await.startup_probe.insert((channel, ts));
-                    posted += 1;
-                }
-                Err(msg) => {
-                    log::warn!("起動通知の投稿に失敗: ch={} {}", channel, msg);
-                    // 接続は生きているので socket-mode-error は使わない（UIが切断表示になる）
-                    let _ = app_handle.emit(
-                        "socket-mode-warning",
-                        format!("⚠️ 起動通知を投稿できませんでした（{}）: {}", channel, msg),
-                    );
-                }
-            }
-        }
-
-        if posted == 0 {
-            return;
-        }
-        inner.write().await.startup_announced = true;
-
-        tokio::time::sleep(STARTUP_PROBE_TIMEOUT).await;
-
-        let unanswered: Vec<String> = {
-            let mut w = inner.write().await;
-            let left: Vec<String> = w.startup_probe.iter().map(|(c, _)| c.clone()).collect();
-            w.startup_probe.clear();
-            left
-        };
-
-        if unanswered.is_empty() {
-            let _ = app_handle.emit(
-                "socket-mode-debug",
-                "✅ 受信経路の確認OK（起動通知が Events API 経由で戻ってきました）",
-            );
-        } else {
-            let msg = format!(
-                "⚠️ 起動通知は投稿できましたが Events API 経由で戻ってきません（{}）。Slack App の Event Subscriptions が無効になっている可能性があります。",
-                unanswered.join(", ")
-            );
-            log::warn!("{}", msg);
-            let _ = app_handle.emit("socket-mode-warning", msg);
-        }
-    }
-
-    /// チャンネルにメッセージを投稿し、投稿された ts を返す
-    async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<String, String> {
-        if bot_token.is_empty() {
-            return Err("Bot Tokenが未設定です".to_string());
-        }
-        let resp = http_client()
-            .post("https://slack.com/api/chat.postMessage")
-            .bearer_auth(bot_token)
-            .json(&serde_json::json!({ "channel": channel, "text": text }))
-            .send()
-            .await
-            .map_err(|e| format!("ネットワークエラー: {}", e))?;
-        let r: ChatPostMessageResponse = resp
-            .json()
-            .await
-            .map_err(|e| format!("レスポンス解析エラー: {}", e))?;
-        if r.ok {
-            return r.ts.ok_or_else(|| "tsが返りませんでした".to_string());
-        }
-        // translate_slack_error の missing_scope は Socket Mode 接続用の文言なので、
-        // 投稿の失敗にはそのまま使えない。投稿で実際に出るコードだけ個別に訳す。
-        let code = r.error.as_deref().unwrap_or("unknown");
-        Err(match code {
-            "missing_scope" | "not_allowed_token_type" =>
-                "chat:write スコープが不足しています。Slack App に追加して再インストールしてください。".to_string(),
-            "not_in_channel" =>
-                "Botがチャンネルに参加していません。チャンネルに招待してください。".to_string(),
-            "channel_not_found" => "チャンネルが見つかりません。".to_string(),
-            "is_archived" => "アーカイブ済みのチャンネルには投稿できません。".to_string(),
-            _ => translate_slack_error(code),
-        })
-    }
-
-    /// events_api のイベント 1 件を処理する。
-    /// Slack Web API 待ちを含むため受信ループから切り離し、専用ワーカーで直列に実行する。
+    /// メッセージ / リアクション 1 件を処理して表示側へ流す。
+    /// history から来たものも Events API と同じ形（`SlackEvent`）でここに入る。
     async fn process_event(
         event: &SlackEvent,
         bot_token: &str,
@@ -1850,12 +1073,12 @@ impl SlackClientState {
         };
         log::info!("events_api: type={}{} ch={} watched={}", event_type_str, subtype_label, channel_str, watched);
         if !watched && !watched_ids_str.is_empty() {
-            let _ = app_handle.emit("socket-mode-debug", format!(
+            let _ = app_handle.emit("slack-debug", format!(
                 "events_api: type={}{} ch={} watched=false (監視中: [{}])",
                 event_type_str, subtype_label, channel_str, watched_ids_str
             ));
         } else {
-            let _ = app_handle.emit("socket-mode-debug", format!(
+            let _ = app_handle.emit("slack-debug", format!(
                 "events_api: type={}{} ch={} watched={}",
                 event_type_str, subtype_label, channel_str, watched
             ));
@@ -1899,24 +1122,6 @@ impl SlackClientState {
                 }
             }
         } else if event.event_type.as_deref() == Some("message") {
-            // 自分が投稿した起動通知が戻ってきたら受信経路が生きている証拠になる。
-            // Bot User としての投稿には bot_message subtype が付かない（付くのは
-            // Incoming Webhook 等）ので、投稿時に覚えた (channel, ts) の一致で判定する。
-            // 確認を取るだけで打ち切らず、起動通知も通常のメッセージとして画面に流す。
-            if let (Some(ch), Some(ts)) = (event.channel.as_deref(), event.ts.as_deref()) {
-                let hit = inner
-                    .write()
-                    .await
-                    .startup_probe
-                    .remove(&(ch.to_string(), ts.to_string()));
-                if hit {
-                    log::info!("起動通知の自己受信を確認: ch={}", ch);
-                    let _ = app_handle.emit(
-                        "socket-mode-debug",
-                        format!("✅ 受信経路OK（起動通知が {} から戻ってきました）", ch),
-                    );
-                }
-            }
             // subtype 付きは基本スキップ（bot_message, message_changed, message_deleted 等）。
             // ただし画像付き投稿には必ず file_share が付き、スレッドの「チャンネルにも投稿」
             // には thread_broadcast が付く。どちらも人の通常投稿なので通す。
@@ -1926,7 +1131,7 @@ impl SlackClientState {
             );
             if !passthrough_subtype {
                 let st = event.subtype.as_deref().unwrap_or("");
-                let _ = app_handle.emit("socket-mode-debug", format!(
+                let _ = app_handle.emit("slack-debug", format!(
                     "message スキップ: subtype={} ch={}", st, channel_str
                 ));
             } else if let Some(channel) = &event.channel {
@@ -2066,7 +1271,7 @@ impl SlackClientState {
                             });
                         }
                     } else {
-                        let _ = app_handle.emit("socket-mode-debug", format!(
+                        let _ = app_handle.emit("slack-debug", format!(
                             "message スキップ: テキスト・画像なし ch={} user={}",
                             channel, user_id
                         ));
@@ -2076,7 +1281,7 @@ impl SlackClientState {
         }
     }
 
-    /// ユーザー情報を取得（static版、Socket Modeタスク内で使用）
+    /// ユーザー情報を取得（キャッシュ優先）
     async fn fetch_user_info_static(
         bot_token: &str,
         user_id: &str,
@@ -2119,7 +1324,7 @@ impl SlackClientState {
         CachedUser::unknown()
     }
 
-    /// スレッドの親メッセージを取得（static版、Socket Modeタスク内で使用）
+    /// スレッドの親メッセージを取得（ポーリングタスク内で使用）
     async fn fetch_parent_message_static(
         bot_token: &str,
         channel: &str,
@@ -2260,19 +1465,6 @@ mod tests {
         let result = handle.await;
         assert!(result.is_err());
         assert!(result.unwrap_err().is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn full_queue_drops_instead_of_blocking() {
-        // 受信ループはイベントを try_send でワーカーに渡す。キューが満杯でも待たされず、
-        // Full が返るだけで ACK と Pong の処理にすぐ戻れる。
-        let (tx, _rx) = tokio::sync::mpsc::channel::<u32>(2);
-        assert!(tx.try_send(1).is_ok());
-        assert!(tx.try_send(2).is_ok());
-        assert!(matches!(
-            tx.try_send(3),
-            Err(tokio::sync::mpsc::error::TrySendError::Full(3))
-        ));
     }
 
     #[tokio::test]

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react"
 import { listen } from "@tauri-apps/api/event"
-import { openUrl } from "@tauri-apps/plugin-opener"
-import { SlackConfig, SlackMessage, SlackReactionEvent, MessageImagesReady } from "../lib/types"
+import { SlackConfig, SlackMessage, SlackReactionEvent, MessageImagesReady, OAuthInfo } from "../lib/types"
 import { tauriAPI } from "../lib/tauri-api"
 import { ChannelManager } from "./ChannelManager"
 import { DisplaySettingsComponent, DisplaySettings } from "./DisplaySettings"
@@ -11,42 +10,18 @@ import { LogViewer } from "./LogViewer"
 import { useLogger } from "../hooks/useLogger"
 import { textQueue } from "../lib/TextQueue"
 
-const maskToken = (token: string): string => {
-  if (!token || token.length < 8) return ""
-  const dashIdx = token.indexOf("-")
-  const prefix = dashIdx > 0 ? token.substring(0, dashIdx) : token.substring(0, 4)
-  return `${prefix}-****...${token.slice(-4)}`
-}
-
-const EyeIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-  </svg>
-)
-
-const EyeOffIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-  </svg>
-)
-
 export const SlackConnection: React.FC = () => {
-  const [config, setConfig] = useState<SlackConfig>({
-    botToken: "",
-    appToken: "",
-  })
+  const [config, setConfig] = useState<SlackConfig>({})
   const [isConnected, setIsConnected] = useState(false)
   const [status, setStatus] = useState("未接続")
   const [isLoading, setIsLoading] = useState(false)
+  const [isSigningIn, setIsSigningIn] = useState(false)
+  const [oauthInfo, setOauthInfo] = useState<OAuthInfo | null>(null)
   const [showConnectionDialog, setShowConnectionDialog] = useState(false)
-  const [showBotToken, setShowBotToken] = useState(false)
-  const [showAppToken, setShowAppToken] = useState(false)
   const [showDisplaySettings, setShowDisplaySettings] = useState(false)
   const [showEmojiManager, setShowEmojiManager] = useState(false)
   const [showChannelManager, setShowChannelManager] = useState(false)
   const [lastEventAt, setLastEventAt] = useState<Date | null>(null)
-  const [connectionCount, setConnectionCount] = useState<number | null>(null)
   const { logs, addLog, clearLogs } = useLogger()
 
   // 初期化時に保存された設定を読み込み
@@ -55,6 +30,7 @@ export const SlackConnection: React.FC = () => {
     let cancelled = false
 
     loadSavedConfig()
+    tauriAPI.getOAuthInfo().then(setOauthInfo).catch(() => setOauthInfo(null))
 
     // TextQueueのコールバックを設定
     textQueue.setMessageCallback((message: SlackMessage) => {
@@ -139,36 +115,24 @@ export const SlackConnection: React.FC = () => {
         addLog("info", "絵文字", "カスタム絵文字データ更新")),
       listen<SlackReactionEvent>('slack-reaction', (e) =>
         addLog("info", "リアクション", `:${e.payload.reaction}: by ${e.payload.user}`)),
-      listen('socket-mode-connected', () => {
+      listen('slack-connected', () => {
         setIsConnected(true)
-        addLog("info", "接続", "✅ Socket Mode WebSocket接続成功")
+        addLog("info", "接続", "✅ Slack に接続（ポーリング開始）")
       }),
-      listen('socket-mode-disconnected', () => {
+      listen('slack-disconnected', () => {
         setIsConnected(false)
-        setConnectionCount(null)
-        addLog("warn", "接続", "⚠️ Socket Mode切断")
+        addLog("warn", "接続", "⚠️ Slack から切断")
       }),
-      listen<number>('socket-mode-connections', (e) => {
-        setConnectionCount(e.payload)
-        if (e.payload > 1) {
-          addLog("warn", "接続", `⚠️ 同じトークンで${e.payload}台が接続中（メッセージが分散します）`)
-        } else {
-          addLog("info", "接続", "接続数: 1（このMacのみ）")
-        }
-      }),
-      listen<number>('socket-mode-reconnecting', (e) =>
-        addLog("info", "接続", `🔄 再接続中... (${e.payload}回目)`)),
-      listen<string>('socket-mode-error', (e) => {
+      listen<string>('slack-error', (e) => {
         setIsConnected(false)
-        setConnectionCount(null)
-        addLog("error", "接続", `❌ Socket Mode失敗: ${e.payload}`)
+        addLog("error", "接続", `❌ 接続エラー: ${e.payload}`)
       }),
-      // 接続そのものは生きているが伝えたいこと（起動通知の投稿失敗、受信経路の異常）。
-      // socket-mode-error と違って接続状態は落とさない。
-      listen<string>('socket-mode-warning', (e) =>
+      // 接続そのものは生きているが伝えたいこと（一時的な取得失敗、レート制限、トークン更新）。
+      // slack-error と違って接続状態は落とさない。
+      listen<string>('slack-warning', (e) =>
         addLog("warn", "接続", e.payload)),
-      listen<string>('socket-mode-debug', (e) =>
-        addLog("info", "接続", `[WS] ${e.payload}`)),
+      listen<string>('slack-debug', (e) =>
+        addLog("info", "接続", e.payload)),
       listen<number>('slack-last-event', (e) =>
         setLastEventAt(new Date(e.payload * 1000))),
     ]).then((fns) => {
@@ -192,7 +156,7 @@ export const SlackConnection: React.FC = () => {
       if (result.success && result.config) {
         setConfig(result.config)
         // 設定が読み込まれた場合は接続テストを実行
-        if (result.config.botToken && result.config.appToken) {
+        if (hasCredentials(result.config)) {
           testConnection(result.config)
         }
       }
@@ -201,9 +165,11 @@ export const SlackConnection: React.FC = () => {
     }
   }
 
+  const hasCredentials = (c: SlackConfig) => !!c.userToken
+
   const testConnection = async (testConfig: SlackConfig = config) => {
-    if (!testConfig.botToken || !testConfig.appToken) {
-      setStatus("Bot Token と App Token が必要です")
+    if (!hasCredentials(testConfig)) {
+      setStatus("Slack でサインインしてください")
       setIsConnected(false)
       return
     }
@@ -238,7 +204,7 @@ export const SlackConnection: React.FC = () => {
             testConfig
           )
           if (connectResult.success) {
-            setStatus("✅ Slack接続成功（WebSocket接続待ち）")
+            setStatus("✅ Slack接続成功（ポーリング開始待ち）")
             setShowConnectionDialog(false)
             addLog("info", "接続", "Slack接続成功")
             console.log("🎯 Slack接続完了")
@@ -280,22 +246,6 @@ export const SlackConnection: React.FC = () => {
         setIsConnected(false)
         addLog("error", "接続", `接続失敗: ${result.error ?? "不明なエラー"}`)
 
-        // Socket Mode関連のエラーの場合、詳細な説明を表示
-        if (result.error?.includes("Socket Mode")) {
-          alert(`Socket Mode接続に失敗しました。
-
-考えられる原因:
-1. SlackアプリでSocket Modeが有効化されていない
-2. App TokenにSocket Mode権限が設定されていない
-3. Event Subscriptionsが設定されていない
-
-現在でも以下の機能は利用できます:
-- チャンネル一覧取得
-- チャンネル管理
-- サンプルメッセージ表示
-
-リアルタイムメッセージ受信には、Slackアプリの設定でSocket Modeを有効化してください。`)
-        }
       }
     } catch (error) {
       console.error("🔍 フロントエンド: 接続テストエラー:", error)
@@ -307,10 +257,57 @@ export const SlackConnection: React.FC = () => {
   }
 
 
-  const handleClearConfig = () => {
-    setConfig({ botToken: "", appToken: "" })
-    setIsConnected(false)
-    setStatus("設定をクリアしました")
+  // 「Slack でサインイン」。Rust 側がローカルにコールバック用サーバーを立ててブラウザを開き、
+  // 許可されるまで invoke が返ってこない（最長5分）。
+  const signInWithSlack = async () => {
+    setIsSigningIn(true)
+    setStatus("ブラウザで Slack の許可を待っています...")
+    addLog("info", "接続", "Slack でサインインを開始（ブラウザを開きます）")
+    try {
+      const result = await tauriAPI.slackOAuthSignIn()
+      if (!result.success) {
+        setStatus(`❌ サインイン失敗: ${result.error ?? "不明なエラー"}`)
+        addLog("error", "接続", `サインイン失敗: ${result.error ?? "不明なエラー"}`)
+        return
+      }
+      const loaded = await tauriAPI.loadConfig()
+      if (loaded.success && loaded.config) setConfig(loaded.config)
+      setStatus("✅ サインイン成功（ポーリング開始待ち）")
+      setShowConnectionDialog(false)
+      addLog("info", "接続", `サインイン成功: ${loaded.config?.teamName ?? ""}`)
+      await loadLocalData()
+      try {
+        const usersResult = await tauriAPI.slackReloadUsers()
+        if (usersResult.success) {
+          addLog("info", "ユーザー", `ユーザー一覧取得完了: ${usersResult.count}件`)
+        } else {
+          addLog("warn", "ユーザー", `ユーザー一覧取得失敗: ${usersResult.error}`)
+        }
+      } catch (error) {
+        addLog("error", "ユーザー", `ユーザー一覧取得エラー: ${error}`)
+      }
+    } catch (error) {
+      setStatus(`❌ サインインエラー: ${error}`)
+      addLog("error", "接続", `サインインエラー: ${error}`)
+    } finally {
+      setIsSigningIn(false)
+    }
+  }
+
+  const signOut = async () => {
+    try {
+      const result = await tauriAPI.slackSignOut()
+      if (result.success) {
+        setConfig({ ...config, userToken: "", refreshToken: "", tokenExpiresAt: null, authedUserId: "", teamName: "" })
+        setIsConnected(false)
+        setStatus("サインアウトしました")
+        addLog("info", "接続", "Slack からサインアウト")
+      } else {
+        addLog("error", "接続", `サインアウト失敗: ${result.error}`)
+      }
+    } catch (error) {
+      addLog("error", "接続", `サインアウトエラー: ${error}`)
+    }
   }
 
   // ローカルデータ自動読み込み（現行 control.js:loadLocalData()と同等）
@@ -435,10 +432,6 @@ export const SlackConnection: React.FC = () => {
     return `${Math.floor(hours / 24)}日前`
   }
 
-  const lastEventWarning = isConnected && lastEventAt &&
-    Date.now() - lastEventAt.getTime() > 30 * 60 * 1000
-
-  const multiConnectionWarning = isConnected && connectionCount !== null && connectionCount > 1
 
   return (
     <div className="container max-w-xl mx-auto bg-white p-5 rounded-lg shadow-lg">
@@ -476,22 +469,8 @@ export const SlackConnection: React.FC = () => {
             </button>
           </div>
           {isConnected && (
-            <div className={`text-xs mt-1 flex items-center gap-1 ${lastEventWarning ? "text-amber-600" : "text-gray-400"}`}>
-              {lastEventWarning ? "⚠️" : "📨"}
-              最後のイベント受信: {formatLastEvent(lastEventAt)}
-              {lastEventWarning && " — Event Subscriptions がオフになっていないか確認してください"}
-            </div>
-          )}
-          {multiConnectionWarning && (
-            <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <div className="font-medium">
-                ⚠️ 同じトークンで他に{connectionCount! - 1}台のWaigayaが接続しています
-              </div>
-              <div className="mt-1 leading-relaxed">
-                Slackのイベントは複数の接続のうち<strong>どれか1つにしか届きません</strong>。
-                このままだとメッセージが各Waigayaに分散して、一部がこの画面に流れてきません。
-                他のWaigayaを終了してもらうか、別々のSlack Appのトークンを使ってください。
-              </div>
+            <div className="text-xs mt-1 flex items-center gap-1 text-gray-400">
+              📨 最後の受信: {formatLastEvent(lastEventAt)}
             </div>
           )}
         </div>
@@ -554,100 +533,43 @@ export const SlackConnection: React.FC = () => {
             </div>
 
             <div className="slack-config">
-              {/* セットアップガイド */}
-              <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm">
-                <p className="font-semibold text-blue-800 mb-1">トークンの取得方法</p>
-                <ol className="text-blue-700 space-y-1 list-decimal list-inside">
-                  <li>
+              {/* Slack でサインイン（OAuth） */}
+              <div className="mb-4 p-3 border border-gray-200 rounded-lg">
+                {config.userToken ? (
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm">
+                      <div className="font-semibold">✅ サインイン済み</div>
+                      <div className="text-gray-600">{config.teamName || "Slack"}{config.authedUserId ? `（${config.authedUserId}）` : ""}</div>
+                    </div>
                     <button
-                      onClick={() => openUrl("https://api.slack.com/apps")}
-                      className="underline hover:text-blue-900"
+                      onClick={signOut}
+                      disabled={isLoading || isSigningIn}
+                      className="bg-gray-200 text-gray-800 rounded-sm px-3 py-1 text-sm hover:bg-gray-300 disabled:opacity-50"
                     >
-                      api.slack.com/apps
+                      サインアウト
                     </button>
-                    でアプリを作成
-                  </li>
-                  <li>Socket Mode を有効化（Settings → Socket Mode）</li>
-                  <li>Bot Token: OAuth &amp; Permissions → Bot User OAuth Token（<code>xoxb-</code>）</li>
-                  <li>App Token: Basic Information → App-Level Tokens（<code>connections:write</code> スコープ）</li>
-                </ol>
-              </div>
-
-              {/* Bot Token */}
-              <div className="mb-4">
-                <label htmlFor="botToken" className="block mb-1 font-semibold">
-                  Bot Token (xoxb-):
-                </label>
-                <div className="relative">
-                  <input
-                    type={showBotToken ? "text" : "password"}
-                    id="botToken"
-                    placeholder="xoxb-your-bot-token"
-                    value={config.botToken}
-                    onChange={(e) =>
-                      setConfig({ ...config, botToken: e.target.value })
-                    }
-                    className="border rounded-sm px-3 py-2 w-full pr-10 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowBotToken(!showBotToken)}
-                    className="absolute right-2 top-2.5 text-gray-400 hover:text-gray-700"
-                    tabIndex={-1}
-                  >
-                    {showBotToken ? <EyeOffIcon /> : <EyeIcon />}
-                  </button>
-                </div>
-                {config.botToken && (
-                  <p className="text-xs text-gray-400 mt-1">{maskToken(config.botToken)}</p>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      onClick={signInWithSlack}
+                      disabled={isLoading || isSigningIn || oauthInfo?.clientIdConfigured === false}
+                      className="bg-[#4A154B] text-white rounded-sm px-4 py-2 w-full hover:bg-[#611f69] disabled:opacity-50 font-semibold"
+                    >
+                      {isSigningIn ? "ブラウザで許可を待っています..." : "Slack でサインイン"}
+                    </button>
+                    <p className="text-xs text-gray-500 mt-2">
+                      ブラウザが開くので、Leaner の Slack で許可してください。トークンの手入力は不要です。
+                    </p>
+                    {oauthInfo?.clientIdConfigured === false && (
+                      <p className="text-xs text-red-600 mt-2">
+                        このビルドには Slack アプリの Client ID が入っていないためサインインできません。
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
 
-              {/* App Token */}
-              <div className="mb-4">
-                <label htmlFor="appToken" className="block mb-1 font-semibold">
-                  App Token (xapp-):
-                </label>
-                <div className="relative">
-                  <input
-                    type={showAppToken ? "text" : "password"}
-                    id="appToken"
-                    placeholder="xapp-your-app-token"
-                    value={config.appToken}
-                    onChange={(e) =>
-                      setConfig({ ...config, appToken: e.target.value })
-                    }
-                    className="border rounded-sm px-3 py-2 w-full pr-10 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAppToken(!showAppToken)}
-                    className="absolute right-2 top-2.5 text-gray-400 hover:text-gray-700"
-                    tabIndex={-1}
-                  >
-                    {showAppToken ? <EyeOffIcon /> : <EyeIcon />}
-                  </button>
-                </div>
-                {config.appToken && (
-                  <p className="text-xs text-gray-400 mt-1">{maskToken(config.appToken)}</p>
-                )}
-              </div>
-
-              <div className="controls mb-4 flex gap-2">
-                <button
-                  onClick={() => testConnection()}
-                  disabled={isLoading || !config.botToken || !config.appToken}
-                  className="bg-blue-600 text-white rounded-sm px-4 py-2 hover:bg-blue-800 disabled:opacity-50 flex-1"
-                >
-                  {isLoading ? "接続中..." : "接続する"}
-                </button>
-                <button
-                  onClick={handleClearConfig}
-                  className="bg-red-600 text-white rounded-sm px-4 py-2 hover:bg-red-800"
-                >
-                  クリア
-                </button>
-              </div>
             </div>
           </div>
         </div>

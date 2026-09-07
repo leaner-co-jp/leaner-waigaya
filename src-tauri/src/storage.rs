@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -89,20 +88,6 @@ pub struct StorageState {
     config_cache: Mutex<Option<SlackConfig>>,
 }
 
-/// 保存用の設定構造（トークンを暗号化フラグ付きで保存）
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredConfig {
-    #[serde(default)]
-    bot_token: String,
-    #[serde(default)]
-    app_token: String,
-    #[serde(default)]
-    channels: Vec<String>,
-    #[serde(default)]
-    watched_channel_data: HashMap<String, crate::slack_client::SlackChannel>,
-}
-
 /// 一時ファイルに書いてから rename で差し替える。書き込み途中でクラッシュしても
 /// 元のファイル（トークンや設定）が半端な状態で残らない。
 fn write_atomic(path: &std::path::Path, content: &str) -> std::io::Result<()> {
@@ -174,14 +159,7 @@ impl StorageState {
 
     /// 設定を保存
     pub fn save_config(&self, config: &SlackConfig) -> Result<(), String> {
-        let stored = StoredConfig {
-            bot_token: config.bot_token.clone(),
-            app_token: config.app_token.clone(),
-            channels: config.channels.clone(),
-            watched_channel_data: config.watched_channel_data.clone(),
-        };
-
-        let json = serde_json::to_string_pretty(&stored)
+        let json = serde_json::to_string_pretty(config)
             .map_err(|e| format!("JSON変換エラー: {}", e))?;
 
         write_atomic(&self.config_path(), &json)
@@ -209,15 +187,8 @@ impl StorageState {
         let content = fs::read_to_string(&path)
             .map_err(|e| format!("設定読み込みエラー: {}", e))?;
 
-        let stored: StoredConfig = serde_json::from_str(&content)
+        let config: SlackConfig = serde_json::from_str(&content)
             .map_err(|e| format!("JSON解析エラー: {}", e))?;
-
-        let config = SlackConfig {
-            bot_token: stored.bot_token,
-            app_token: stored.app_token,
-            channels: stored.channels,
-            watched_channel_data: stored.watched_channel_data,
-        };
 
         // キャッシュに保存
         *self.config_cache.lock().unwrap() = Some(config.clone());

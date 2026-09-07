@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode
+  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo
 } from './types';
 
 /**
@@ -20,6 +20,13 @@ export const tauriAPI = {
     invoke('slack_connect', { config }),
   slackTestConnection: (config: SlackConfig): Promise<SlackConnectionResult> =>
     invoke('slack_test_connection', { config }),
+  /** 「Slack でサインイン」。ブラウザで許可されるまで resolve しない（最長5分） */
+  slackOAuthSignIn: (): Promise<SlackConnectionResult> =>
+    invoke('slack_oauth_sign_in'),
+  slackSignOut: (): Promise<SlackConnectionResult> =>
+    invoke('slack_sign_out'),
+  getOAuthInfo: (): Promise<OAuthInfo> =>
+    invoke('get_oauth_info'),
   saveConfig: (config: SlackConfig): Promise<ConfigSaveResult> =>
     invoke('save_settings', { config }),
   loadConfig: (): Promise<ConfigLoadResult> =>

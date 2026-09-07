@@ -15,7 +15,21 @@ Slack の特定のチャンネルの会話をデスクトップに透過表示�
 
 - **バックエンド**: Rust + Tauri v2
 - **フロントエンド**: React + TypeScript + Vite
-- **Slack連携**: Socket Mode (WebSocket) + Web API
+- **Slack連携**: OAuth（PKCE）で取得したユーザートークンによる Web API ポーリング
+
+## Slack アプリの準備（管理者向け）
+
+利用者は「Slack でサインイン」ボタンを押してブラウザで許可するだけで使えます。そのために Leaner のワークスペースに Slack アプリを1つ用意します。
+
+1. [api.slack.com/apps](https://api.slack.com/apps) でアプリを作成する（配布はしない。ワークスペース内部のアプリとして使うと `conversations.history` の Tier 3 レート制限がそのまま使える）
+2. **OAuth & Permissions** で **PKCE を有効化**する（この操作は元に戻せない）
+3. 同じ画面の Redirect URLs に次の2つを登録する
+   - `http://localhost:41955/oauth/callback`
+   - `http://localhost:41956/oauth/callback`
+4. User Token Scopes に次を追加する: `channels:read` `groups:read` `channels:history` `groups:history` `reactions:read` `users:read` `emoji:read` `files:read`
+5. **Basic Information** の Client ID をビルドに渡す。ローカルは `.env.example` を `.env` にコピーして `WAIGAYA_SLACK_CLIENT_ID` を書く（`.env` は git 管理外）。GitHub Actions ではリポジトリ変数 `WAIGAYA_SLACK_CLIENT_ID` を設定する。動かす側の固有情報なのでコードベースには含めない
+
+トークンローテーションが有効な場合、アプリが自動でリフレッシュします。30日以上起動しなかった場合は再サインインが必要です。
 
 ## 開発方法
 
@@ -34,8 +48,11 @@ npm install
 ### 開発サーバーの起動
 
 ```sh
+cp .env.example .env   # 初回のみ。WAIGAYA_SLACK_CLIENT_ID を書く
 npm run tauri:dev
 ```
+
+`.env` に Client ID が無いと「Slack でサインイン」が使えません。`.env` を変えたら Rust が再ビルドされます。
 
 ### ビルド
 

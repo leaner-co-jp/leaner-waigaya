@@ -48,6 +48,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Slack OAuth（PKCE）の Client ID。秘密ではないが、リポジトリ公開時に差し替えやすいよう variables に置く
+          WAIGAYA_SLACK_CLIENT_ID: ${{ vars.WAIGAYA_SLACK_CLIENT_ID }}
         with:
           tauriScript: npx tauri
           tagName: v__VERSION__

@@ -30,6 +30,79 @@ pub async fn slack_disconnect(
     })
 }
 
+/// 「Slack でサインイン」。ブラウザで許可されるまで待ち、取れたトークンを保存して
+/// そのままポーリング接続を始める
+#[tauri::command]
+pub async fn slack_oauth_sign_in(
+    slack: State<'_, SlackClientState>,
+    storage: State<'_, StorageState>,
+    app_handle: AppHandle,
+) -> Result<SlackConnectionResult, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let opener_handle = app_handle.clone();
+    let tokens = match crate::oauth::sign_in(move |url| {
+        opener_handle
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("ブラウザを開けませんでした: {}", e))
+    })
+    .await
+    {
+        Ok(t) => t,
+        Err(e) => {
+            return Ok(SlackConnectionResult { success: false, error: Some(e) });
+        }
+    };
+
+    let mut config = slack.current_config().await;
+    config.user_token = tokens.access_token;
+    config.refresh_token = tokens.refresh_token;
+    config.token_expires_at = tokens.expires_at;
+    config.authed_user_id = tokens.user_id;
+    config.team_name = tokens.team_name;
+    slack.update_config(config.clone()).await;
+    if let Err(e) = storage.save_config(&config) {
+        return Ok(SlackConnectionResult { success: false, error: Some(format!("トークン保存エラー: {}", e)) });
+    }
+    let _ = app_handle.emit("oauth-signed-in", &config.team_name);
+    Ok(slack.connect(app_handle).await)
+}
+
+/// サインアウト。ポーリングを止めてユーザートークン一式を消す
+#[tauri::command]
+pub async fn slack_sign_out(
+    slack: State<'_, SlackClientState>,
+    storage: State<'_, StorageState>,
+) -> Result<SlackConnectionResult, String> {
+    slack.disconnect().await;
+    let config = slack.clear_user_token().await;
+    match storage.save_config(&config) {
+        Ok(()) => Ok(SlackConnectionResult { success: true, error: None }),
+        Err(e) => Ok(SlackConnectionResult { success: false, error: Some(e) }),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthInfo {
+    pub client_id_configured: bool,
+    pub redirect_urls: Vec<String>,
+    pub user_scopes: String,
+}
+
+/// 設定画面に出す OAuth の埋め込み情報（Slack アプリ側に登録する値の案内用）
+#[tauri::command]
+pub fn get_oauth_info() -> OAuthInfo {
+    OAuthInfo {
+        client_id_configured: !crate::oauth::client_id().is_empty(),
+        redirect_urls: crate::oauth::REDIRECT_PORTS
+            .iter()
+            .map(|p| format!("http://localhost:{}/oauth/callback", p))
+            .collect(),
+        user_scopes: crate::oauth::USER_SCOPES.to_string(),
+    }
+}
+
 #[tauri::command]
 pub async fn slack_test_connection(
     config: SlackConfig,

@@ -1,5 +1,6 @@
 mod commands;
 mod display_window;
+mod oauth;
 mod slack_client;
 mod storage;
 
@@ -47,6 +48,9 @@ pub fn run() {
             // Slack commands
             slack::slack_connect,
             slack::slack_disconnect,
+            slack::slack_oauth_sign_in,
+            slack::slack_sign_out,
+            slack::get_oauth_info,
             slack::slack_test_connection,
             slack::slack_get_channels,
             slack::slack_add_channel,
