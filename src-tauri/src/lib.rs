@@ -40,6 +40,7 @@ pub fn run() {
             display_window::get_browser_url,
             display_window::set_browser_url,
             display_window::browser_history,
+            display_window::set_cursor,
             display_window::begin_drag,
             display_window::preview_drag,
             display_window::end_drag,

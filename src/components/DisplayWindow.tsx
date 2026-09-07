@@ -152,6 +152,8 @@ export const DisplayWindow: React.FC = () => {
           e.preventDefault()
           tauriAPI.beginDrag("move", e.clientX, e.clientY).catch(() => {})
         }}
+        onMouseEnter={() => layoutMode === "float" && tauriAPI.setCursor("move").catch(() => {})}
+        onMouseLeave={() => tauriAPI.setCursor("default").catch(() => {})}
         className={`w-full bg-black text-white px-2 py-1 text-xs flex items-center justify-between gap-2 select-none ${
           layoutMode === "float" ? "cursor-move" : ""
         }`}
@@ -167,6 +169,8 @@ export const DisplayWindow: React.FC = () => {
             e.preventDefault()
             tauriAPI.beginDrag("resize", e.clientX, e.clientY).catch(() => {})
           }}
+          onMouseEnter={() => tauriAPI.setCursor("nwseresize").catch(() => {})}
+          onMouseLeave={() => tauriAPI.setCursor("default").catch(() => {})}
           className="absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-10"
           style={{
             background:

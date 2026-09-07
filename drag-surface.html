@@ -7,12 +7,16 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
       body { user-select: none; -webkit-user-select: none; }
       /* 2ペインの境目として出ているとき：帯全体がつまみ */
-      body.split-idle { cursor: col-resize; background: rgba(107, 114, 128, 0.35); }
+      /* 帯は16px幅の当たり判定。見た目は中央の細い線だけにし、乗せたら帯全体を色づける */
+      body.split-idle { cursor: col-resize; }
+      body.split-idle::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: rgba(107, 114, 128, 0.6); }
+      body.split-idle:hover { background: rgba(37, 99, 235, 0.25); }
+      body.split-idle:hover::before { background: rgba(37, 99, 235, 0.9); }
       body.dragging.move { cursor: move; }
       body.dragging.resize { cursor: nwse-resize; }
       body.dragging.split { cursor: col-resize; }
       /* 境目ドラッグ中に描く線 */
-      #line { display: none; position: absolute; top: 0; bottom: 0; width: 6px; background: rgba(37, 99, 235, 0.7); }
+      #line { display: none; position: absolute; top: 0; bottom: 0; width: 4px; margin-left: 6px; background: rgba(37, 99, 235, 0.9); }
       body.dragging.split #line { display: block; }
     </style>
   </head>

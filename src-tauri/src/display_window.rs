@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::webview::PageLoadEvent;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Url,
+    AppHandle, CursorIcon, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Url,
     WebviewBuilder, WebviewUrl, Window, WindowEvent,
 };
 
@@ -36,8 +36,9 @@ pub const DRAG_SURFACE_LABEL: &str = "drag-surface";
 
 /// アドレスバーの高さ（論理ピクセル）
 const BAR_HEIGHT: f64 = 36.0;
-/// 2ペインの境目の帯の幅
-const DIVIDER_WIDTH: f64 = 6.0;
+/// 2ペインの境目の帯の幅（当たり判定）。見た目の線は drag-surface 側で中央に細く描く。
+/// 6px だとつかむのが難しかったので広めにしてある
+const DIVIDER_WIDTH: f64 = 16.0;
 /// パネルの最小サイズ
 const PANEL_MIN_WIDTH: f64 = 200.0;
 const PANEL_MIN_HEIGHT: f64 = 120.0;
@@ -374,6 +375,23 @@ pub fn browser_history(action: String, app: AppHandle) -> Result<(), String> {
         _ => return Err(format!("不明な操作: {}", action)),
     }
     .map_err(|e| e.to_string())
+}
+
+/// マウスカーソルを差し替える。複数 webview を載せたウィンドウでは、フォーカスの無い
+/// webview の CSS `cursor` が反映されないことがあるので、hover のタイミングで
+/// フロント側から明示的に呼ぶ。`icon` は CursorIcon の文字列表現（"colresize" など）
+#[tauri::command]
+pub fn set_cursor(icon: String, app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_window(WINDOW_LABEL)
+        .ok_or_else(|| "表示ウィンドウが見つかりません".to_string())?;
+    let icon = match icon.as_str() {
+        "colresize" => CursorIcon::ColResize,
+        "nwseresize" => CursorIcon::NwseResize,
+        "move" => CursorIcon::Move,
+        _ => CursorIcon::Default,
+    };
+    window.set_cursor_icon(icon).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------

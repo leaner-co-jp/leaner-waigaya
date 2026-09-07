@@ -48,7 +48,7 @@ function computePanel(clientX: number, clientY: number, d: DragStart): PanelRect
 
 function drawLine() {
   if (!drag || ratio === null) return;
-  line.style.left = `${Math.round(drag.windowWidth * ratio) - 3}px`;
+  line.style.left = `${Math.round(drag.windowWidth * ratio) - 8}px`;
 }
 
 // 連続する mousemove を 1 フレームに 1 回の再配置にまとめる
@@ -58,6 +58,11 @@ function schedulePreview() {
     pending = null;
     tauriAPI.previewDrag(panel ?? undefined, ratio ?? undefined).catch(() => {});
   });
+}
+
+// CSS の cursor は複数 webview 構成だと反映されないことがあるので、Rust 経由で切り替える
+function setCursor(icon: 'default' | 'colresize' | 'nwseresize' | 'move') {
+  tauriAPI.setCursor(icon).catch(() => {});
 }
 
 async function finish() {
@@ -72,6 +77,7 @@ async function finish() {
     pending = null;
   }
   applyIdleClass();
+  setCursor('default');
   try {
     await tauriAPI.endDrag(finalPanel ?? undefined, finalRatio ?? undefined);
   } catch (e) {
@@ -88,6 +94,15 @@ tauriAPI.onDragStart((info) => {
     panel = info.panel;
   }
   document.body.className = `dragging ${info.mode}`;
+  setCursor(info.mode === 'split' ? 'colresize' : info.mode === 'resize' ? 'nwseresize' : 'move');
+});
+
+// 境目の帯に乗っている間だけカーソルを左右矢印にする
+document.addEventListener('mouseenter', () => {
+  if (!drag && layoutMode === 'split') setCursor('colresize');
+});
+document.addEventListener('mouseleave', () => {
+  if (!drag) setCursor('default');
 });
 
 tauriAPI.onLayoutChanged((mode) => {

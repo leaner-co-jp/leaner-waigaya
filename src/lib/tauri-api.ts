@@ -149,6 +149,9 @@ export const tauriAPI = {
     }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
     return () => { cancelled = true; if (unlisten) unlisten(); };
   },
+  /** ウィンドウのカーソルを差し替える（CSS の cursor が効かない webview のため） */
+  setCursor: (icon: 'default' | 'colresize' | 'nwseresize' | 'move'): Promise<void> =>
+    invoke('set_cursor', { icon }),
   // ドラッグ（パネルの移動・リサイズ、境目の移動）。mousedown はつかんだ側、以降の追跡は drag-surface 側
   beginDrag: (mode: DragStart['mode'], offsetX: number, offsetY: number): Promise<void> =>
     invoke('begin_drag', { mode, offsetX, offsetY }),
