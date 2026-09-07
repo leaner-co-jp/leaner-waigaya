@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult
+  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult, BrowserTabs
 } from './types';
 
 /**
@@ -156,6 +156,28 @@ export const tauriAPI = {
     invoke('set_browser_url', { url }),
   browserHistory: (action: 'back' | 'forward' | 'reload'): Promise<void> =>
     invoke('browser_history', { action }),
+  // ブラウザのタブ
+  getBrowserTabs: (): Promise<BrowserTabs> =>
+    invoke('get_browser_tabs'),
+  selectBrowserTab: (index: number): Promise<void> =>
+    invoke('select_browser_tab', { index }),
+  addBrowserTab: (url?: string): Promise<void> =>
+    invoke('add_browser_tab', { url: url ?? null }),
+  closeBrowserTab: (index: number): Promise<void> =>
+    invoke('close_browser_tab', { index }),
+  renameBrowserTab: (index: number, title: string): Promise<void> =>
+    invoke('rename_browser_tab', { index, title }),
+  /** タブの URL のオリジンの favicon を data URL で。無ければ null */
+  getFavicon: (url: string): Promise<string | null> =>
+    invoke('get_favicon', { url }),
+  onBrowserTabsChanged: (callback: (tabs: BrowserTabs) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<BrowserTabs>('browser-tabs-changed', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
   onBrowserUrlChanged: (callback: (url: string) => void): (() => void) => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;

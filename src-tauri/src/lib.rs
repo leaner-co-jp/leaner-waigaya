@@ -1,5 +1,6 @@
 mod commands;
 mod display_window;
+mod favicon;
 mod oauth;
 mod slack_client;
 mod storage;
@@ -25,6 +26,7 @@ pub fn run() {
             // StorageStateの管理
             let storage_state = storage::StorageState::new(app_data_dir);
             app.manage(storage_state);
+            app.manage(favicon::FaviconCache::default());
 
             display_window::create(app)?;
 
@@ -42,6 +44,12 @@ pub fn run() {
             display_window::set_layout_mode,
             display_window::get_browser_url,
             display_window::set_browser_url,
+            display_window::get_browser_tabs,
+            display_window::select_browser_tab,
+            display_window::add_browser_tab,
+            display_window::close_browser_tab,
+            display_window::rename_browser_tab,
+            display_window::get_favicon,
             display_window::browser_history,
             display_window::set_cursor,
             display_window::begin_drag,

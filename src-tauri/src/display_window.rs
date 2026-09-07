@@ -16,7 +16,7 @@
 //! `drag-surface` が受ける。webview をまたぐとマウスイベントが途切れるので、動かしている
 //! webview 自身で追うとカーソルが少し外れただけでドラッグが切れてしまうため。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,7 +26,7 @@ use tauri::{
     WebviewBuilder, WebviewUrl, Window, WindowEvent,
 };
 
-use crate::storage::{LayoutMode, PanelRect, StorageState, WindowState};
+use crate::storage::{BrowserPage, LayoutMode, PanelRect, StorageState, WindowState};
 
 pub const WINDOW_LABEL: &str = "display";
 pub const BROWSER_LABEL: &str = "browser-view";
@@ -51,16 +51,78 @@ pub struct DisplayLayout {
     panel: Mutex<PanelRect>,
     split_ratio: Mutex<f64>,
     dragging: AtomicBool,
+    /// タブ切り替えなどで遷移を頼んでから読み込みが始まるまで true。
+    /// この間は webview.url() がまだ前のタブの URL を返すので、それを新しいタブに書き込まない
+    navigating: AtomicBool,
+    /// ブラウザのタブ。webview は1つだけで、切り替えはそのタブの URL に遷移することで行う
+    /// （あとから足した子 webview は Slack 表示の上に乗ってしまい、重なり順を変える API が無い）
+    tabs: Mutex<BrowserTabs>,
+}
+
+/// ブラウザのタブ一覧と、今開いているタブの番号
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTabs {
+    pub pages: Vec<BrowserPage>,
+    pub active: usize,
 }
 
 impl DisplayLayout {
     pub fn new(state: &WindowState) -> Self {
+        let mut state = state.clone();
+        state.normalize_pages();
         Self {
             mode: Mutex::new(state.layout_mode),
             panel: Mutex::new(state.panel),
             split_ratio: Mutex::new(state.split_ratio),
             dragging: AtomicBool::new(false),
+            navigating: AtomicBool::new(false),
+            tabs: Mutex::new(BrowserTabs {
+                pages: state.pages,
+                active: state.active_page,
+            }),
         }
+    }
+    pub fn tabs(&self) -> BrowserTabs {
+        self.tabs.lock().unwrap().clone()
+    }
+    /// 開いているタブの URL。タブ内で遷移したら `set_active_url` で追従させる
+    pub fn active_url(&self) -> String {
+        let tabs = self.tabs.lock().unwrap();
+        tabs.pages[tabs.active].url.clone()
+    }
+    /// 開いているタブの URL を差し替える。変わったときだけ true。
+    /// 遷移待ちの間（まだ前のページが映っている）は無視する
+    pub fn set_active_url(&self, url: &str) -> bool {
+        if self.navigating.load(Ordering::SeqCst) {
+            return false;
+        }
+        let mut tabs = self.tabs.lock().unwrap();
+        let active = tabs.active;
+        if tabs.pages[active].url == url {
+            return false;
+        }
+        tabs.pages[active].url = url.to_string();
+        true
+    }
+    /// 開いているタブのページタイトルを差し替える。変わったときだけ true。
+    /// 遷移待ちの間は前のページのものかもしれないので無視する
+    pub fn set_active_document_title(&self, title: &str) -> bool {
+        if self.navigating.load(Ordering::SeqCst) {
+            return false;
+        }
+        let mut tabs = self.tabs.lock().unwrap();
+        let active = tabs.active;
+        if tabs.pages[active].document_title == title {
+            return false;
+        }
+        tabs.pages[active].document_title = title.to_string();
+        true
+    }
+    fn set_tabs(&self, pages: Vec<BrowserPage>, active: usize) {
+        let mut tabs = self.tabs.lock().unwrap();
+        tabs.pages = pages;
+        tabs.active = active;
     }
     pub fn mode(&self) -> LayoutMode {
         *self.mode.lock().unwrap()
@@ -91,6 +153,10 @@ impl DisplayLayout {
         state.layout_mode = self.mode();
         state.panel = self.panel();
         state.split_ratio = self.split_ratio();
+        let tabs = self.tabs();
+        state.pages = tabs.pages;
+        state.active_page = tabs.active;
+        state.browser_url = state.pages[state.active_page].url.clone();
     }
 }
 
@@ -186,7 +252,7 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         .resizable(true)
         .build()?;
 
-    let browser_url = Url::parse(&state.browser_url)
+    let browser_url = Url::parse(&app.state::<DisplayLayout>().active_url())
         .unwrap_or_else(|_| Url::parse(crate::storage::DEFAULT_BROWSER_URL).unwrap());
 
     // 位置とサイズは直後の apply_layout で決めるので、ここでは仮の値でよい
@@ -198,14 +264,27 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
     // SPA 内の pushState はこのイベントに乗らないので、アドレスバー側でも定期的に
     // get_browser_url を呼んで追いかける。
     let bar_handle = app.handle().clone();
+    let title_handle = app.handle().clone();
     window.add_child(
-        WebviewBuilder::new(BROWSER_LABEL, WebviewUrl::External(browser_url)).on_page_load(
-            move |_webview, payload| {
+        WebviewBuilder::new(BROWSER_LABEL, WebviewUrl::External(browser_url))
+            .on_page_load(move |_webview, payload| {
+                // 読み込みが始まれば webview.url() は新しいページを返すようになる
+                bar_handle
+                    .state::<DisplayLayout>()
+                    .navigating
+                    .store(false, Ordering::SeqCst);
                 if payload.event() == PageLoadEvent::Finished {
                     let _ = bar_handle.emit("browser-url-changed", payload.url().to_string());
                 }
-            },
-        ),
+            })
+            // ページの <title> をタブの見出しに使う。Notion はページを移るたびに変わる
+            .on_document_title_changed(move |_webview, title| {
+                let layout = title_handle.state::<DisplayLayout>();
+                if layout.set_active_document_title(&title) {
+                    let _ = save_layout(&title_handle.state::<StorageState>(), &layout);
+                    let _ = title_handle.emit("browser-tabs-changed", layout.tabs());
+                }
+            }),
         zero,
         unit,
     )?;
@@ -314,16 +393,21 @@ pub fn set_layout_mode(mode: LayoutMode, app: AppHandle) -> Result<(), String> {
     apply_layout_mode(&app, mode)
 }
 
-/// ブラウザ webview が今表示しているURL
+/// ブラウザ webview が今表示しているURL。アドレスバーが1秒ごとに呼ぶので、
+/// ここで開いているタブの URL を追従させ、変わったときだけ保存する
 #[tauri::command]
 pub fn get_browser_url(app: AppHandle) -> Result<String, String> {
     let webview = app
         .get_webview(BROWSER_LABEL)
         .ok_or_else(|| "ブラウザペインが見つかりません".to_string())?;
-    webview
-        .url()
-        .map(|u| u.to_string())
-        .map_err(|e| e.to_string())
+    let url = webview.url().map(|u| u.to_string()).map_err(|e| e.to_string())?;
+    if url != "about:blank" {
+        let layout = app.state::<DisplayLayout>();
+        if layout.set_active_url(&url) {
+            let _ = save_layout(&app.state::<StorageState>(), &layout);
+        }
+    }
+    Ok(url)
 }
 
 /// URL 文字列を検証して正規化する。スキームが無ければ https を補う
@@ -339,7 +423,7 @@ pub fn normalize_browser_url(url: &str) -> Result<Url, String> {
     Ok(parsed)
 }
 
-/// ブラウザのURLを差し替えて保存する
+/// 開いているタブの URL を差し替えて保存する
 pub fn navigate_browser(app: &AppHandle, storage: &StorageState, url: &str) -> Result<String, String> {
     let parsed = normalize_browser_url(url)?;
     let webview = app
@@ -349,10 +433,139 @@ pub fn navigate_browser(app: &AppHandle, storage: &StorageState, url: &str) -> R
         .navigate(parsed.clone())
         .map_err(|e| format!("ページ遷移に失敗: {}", e))?;
 
-    let mut state = storage.load_window_state().unwrap_or_default();
-    state.browser_url = parsed.to_string();
-    storage.save_window_state(&state)?;
+    let layout = app.state::<DisplayLayout>();
+    layout.set_active_url(parsed.as_str());
+    layout.navigating.store(true, Ordering::SeqCst);
+    save_layout(storage, &layout)?;
+    let _ = app.emit("browser-tabs-changed", layout.tabs());
     Ok(parsed.to_string())
+}
+
+/// タブ一覧を丸ごと差し替えて先頭（または指定番号）を開く。設定のインポートから呼ぶ
+pub fn replace_browser_tabs(app: &AppHandle, pages: Vec<BrowserPage>, active: usize) -> Result<(), String> {
+    let mut pages: Vec<BrowserPage> = pages.into_iter().filter(|p| !p.url.trim().is_empty()).collect();
+    if pages.is_empty() {
+        return Err("ページが1つもありません".into());
+    }
+    for page in &mut pages {
+        page.url = normalize_browser_url(&page.url)?.to_string();
+        page.document_title.clear();
+    }
+    let active = active.min(pages.len() - 1);
+    let layout = app.state::<DisplayLayout>();
+    layout.set_tabs(pages, active);
+    open_active_tab(app, &layout)
+}
+
+/// 開いているタブの URL に webview を遷移させ、保存して知らせる
+fn open_active_tab(app: &AppHandle, layout: &DisplayLayout) -> Result<(), String> {
+    let url = Url::parse(&layout.active_url()).map_err(|e| format!("URLが不正です: {}", e))?;
+    let webview = app
+        .get_webview(BROWSER_LABEL)
+        .ok_or_else(|| "ブラウザペインが見つかりません".to_string())?;
+    layout.navigating.store(true, Ordering::SeqCst);
+    webview
+        .navigate(url)
+        .map_err(|e| format!("ページ遷移に失敗: {}", e))?;
+    save_layout(&app.state::<StorageState>(), layout)?;
+    let _ = app.emit("browser-tabs-changed", layout.tabs());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// タブ操作コマンド
+// ---------------------------------------------------------------------------
+
+/// タブ一覧と開いているタブの番号
+#[tauri::command]
+pub fn get_browser_tabs(layout: State<'_, DisplayLayout>) -> BrowserTabs {
+    layout.tabs()
+}
+
+/// タブを切り替える
+#[tauri::command]
+pub fn select_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if index >= tabs.pages.len() {
+            return Err("そのタブはありません".into());
+        }
+        if tabs.active == index {
+            return Ok(());
+        }
+        tabs.active = index;
+    }
+    open_active_tab(&app, &layout)
+}
+
+/// タブを足して開く。URL を省略したら既定のページ
+#[tauri::command]
+pub fn add_browser_tab(url: Option<String>, app: AppHandle) -> Result<(), String> {
+    let url = normalize_browser_url(url.as_deref().unwrap_or(crate::storage::DEFAULT_BROWSER_URL))?;
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        tabs.pages.push(BrowserPage {
+            title: String::new(),
+            url: url.to_string(),
+            document_title: String::new(),
+        });
+        tabs.active = tabs.pages.len() - 1;
+    }
+    open_active_tab(&app, &layout)
+}
+
+/// タブを閉じる。最後の1つは閉じられない
+#[tauri::command]
+pub fn close_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    let switched = {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if index >= tabs.pages.len() {
+            return Err("そのタブはありません".into());
+        }
+        if tabs.pages.len() == 1 {
+            return Err("最後のタブは閉じられません".into());
+        }
+        tabs.pages.remove(index);
+        if tabs.active == index {
+            tabs.active = index.min(tabs.pages.len() - 1);
+            true
+        } else {
+            if tabs.active > index {
+                tabs.active -= 1;
+            }
+            false
+        }
+    };
+    if switched {
+        open_active_tab(&app, &layout)
+    } else {
+        save_layout(&app.state::<StorageState>(), &layout)?;
+        let _ = app.emit("browser-tabs-changed", layout.tabs());
+        Ok(())
+    }
+}
+
+/// タブに出す favicon を data URL で返す（オリジンごとにキャッシュ）。無ければ null
+#[tauri::command]
+pub async fn get_favicon(url: String, cache: State<'_, crate::favicon::FaviconCache>) -> Result<Option<String>, String> {
+    Ok(cache.get(&url).await)
+}
+
+/// タブの見出しを変える（設定 JSON の title と同じもの）
+#[tauri::command]
+pub fn rename_browser_tab(index: usize, title: String, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        let page = tabs.pages.get_mut(index).ok_or("そのタブはありません")?;
+        page.title = title.trim().to_string();
+    }
+    save_layout(&app.state::<StorageState>(), &layout)?;
+    let _ = app.emit("browser-tabs-changed", layout.tabs());
+    Ok(())
 }
 
 #[tauri::command]

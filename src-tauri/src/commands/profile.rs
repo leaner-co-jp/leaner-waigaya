@@ -26,7 +26,7 @@ pub struct WaigayaProfile {
     /// 監視チャンネルの ID 一覧（C0123... 形式）
     #[serde(default)]
     pub channels: Vec<String>,
-    /// ブラウザで開くページ。今は先頭だけ開く（タブ切り替えは今後）
+    /// ブラウザのタブ。インポートすると今のタブを丸ごと置き換え、先頭を開く
     #[serde(default)]
     pub pages: Vec<BrowserPage>,
     /// 省略時は今のレイアウトを変えない
@@ -69,16 +69,16 @@ pub async fn export_profile(
 ) -> Result<String, String> {
     let config = slack.current_config().await;
     let state = storage.load_window_state().unwrap_or_default();
-    let pages = if state.pages.is_empty() {
-        vec![BrowserPage { title: String::new(), url: state.browser_url.clone() }]
-    } else {
-        state.pages.clone()
-    };
     let profile = WaigayaProfile {
         version: PROFILE_VERSION,
         slack_client_id: crate::oauth::resolve_client_id(&config.client_id),
         channels: config.channels.clone(),
-        pages,
+        // ページのタイトルは端末で開いた結果なので配布用 JSON には入れない
+        pages: state
+            .pages
+            .iter()
+            .map(|p| BrowserPage { title: p.title.clone(), url: p.url.clone(), document_title: String::new() })
+            .collect(),
         layout_mode: Some(state.layout_mode),
         display,
     };
@@ -143,17 +143,12 @@ pub async fn import_profile(
         let _ = app_handle.emit("channel-updated", &name);
     }
 
-    // ブラウザのページ
+    // ブラウザのタブ。丸ごと差し替えて先頭を開く
     if !profile.pages.is_empty() {
-        let mut state = storage.load_window_state().unwrap_or_default();
-        state.pages = profile.pages.clone();
-        if let Err(e) = storage.save_window_state(&state) {
+        if let Err(e) = display_window::replace_browser_tabs(&app_handle, profile.pages.clone(), 0) {
             return Ok(ProfileImportResult::fail(e));
         }
-        if let Err(e) = display_window::navigate_browser(&app_handle, &storage, &profile.pages[0].url) {
-            return Ok(ProfileImportResult::fail(e));
-        }
-        applied.push(format!("ページ {} 件（先頭を開きました）", profile.pages.len()));
+        applied.push(format!("ページ {} 件", profile.pages.len()));
     }
 
     // レイアウト

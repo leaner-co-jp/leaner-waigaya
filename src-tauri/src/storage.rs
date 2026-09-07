@@ -48,13 +48,17 @@ impl Default for PanelRect {
     }
 }
 
-/// ブラウザで開くページ（設定 JSON で配る。将来はタブとして並べる）
+/// ブラウザのタブ（設定 JSON で配るのと同じ型）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserPage {
+    /// 人が付けた名前（設定 JSON の title / タブのダブルクリック）。空ならページのタイトルを出す
     #[serde(default)]
     pub title: String,
     pub url: String,
+    /// ページ自身の `<title>`。`on_document_title_changed` で追従する。配布用 JSON には出さない
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub document_title: String,
 }
 
 /// displayウィンドウのサイズ（論理ピクセル）と、ブラウザ・パネルの状態
@@ -66,9 +70,13 @@ pub struct WindowState {
     /// ブラウザに表示するURL（今開いているもの）
     #[serde(default = "default_browser_url")]
     pub browser_url: String,
-    /// 設定 JSON で配られたページ一覧。今は先頭を開くだけで、タブ切り替えは未実装
+    /// ブラウザのタブ。各ページの `url` はそのタブで最後に開いていた URL に更新される。
+    /// 空なら `browser_url` から1つ作る（旧形式からの移行）
     #[serde(default)]
     pub pages: Vec<BrowserPage>,
+    /// 今開いているタブの番号
+    #[serde(default)]
+    pub active_page: usize,
     /// Slack 表示パネルの位置とサイズ（float のとき）
     #[serde(default)]
     pub panel: PanelRect,
@@ -80,6 +88,24 @@ pub struct WindowState {
     pub split_ratio: f64,
 }
 
+impl WindowState {
+    /// タブが無ければ `browser_url` から1つ作り、番号を範囲内に収め、`browser_url` を開いているタブに揃える
+    pub fn normalize_pages(&mut self) {
+        self.pages.retain(|p| !p.url.trim().is_empty());
+        if self.pages.is_empty() {
+            self.pages.push(BrowserPage {
+                title: String::new(),
+                url: self.browser_url.clone(),
+                document_title: String::new(),
+            });
+        }
+        if self.active_page >= self.pages.len() {
+            self.active_page = 0;
+        }
+        self.browser_url = self.pages[self.active_page].url.clone();
+    }
+}
+
 impl Default for WindowState {
     fn default() -> Self {
         Self {
@@ -87,6 +113,7 @@ impl Default for WindowState {
             height: 800.0,
             browser_url: default_browser_url(),
             pages: Vec::new(),
+            active_page: 0,
             panel: PanelRect::default(),
             layout_mode: LayoutMode::default(),
             split_ratio: default_split_ratio(),
@@ -167,6 +194,7 @@ impl StorageState {
         if !(0.1..=0.9).contains(&state.split_ratio) {
             state.split_ratio = DEFAULT_SPLIT_RATIO;
         }
+        state.normalize_pages();
         Some(state)
     }
 

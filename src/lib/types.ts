@@ -19,10 +19,19 @@ export interface OAuthInfo {
   userScopes: string;
 }
 
-/** ブラウザで開くページ（設定 JSON で配る） */
+/** ブラウザのタブ（設定 JSON で配る）。url はそのタブで最後に開いていた URL */
 export interface BrowserPage {
+  /** 人が付けた名前。空ならページのタイトルを出す */
   title: string;
   url: string;
+  /** ページ自身の <title>。Rust が追従して入れる。配布用 JSON には無い */
+  documentTitle?: string;
+}
+
+/** ブラウザのタブ一覧と開いているタブの番号 */
+export interface BrowserTabs {
+  pages: BrowserPage[];
+  active: number;
 }
 
 /** 配布用の設定 JSON。人に渡してよい項目だけ（トークンや端末ごとの状態は含めない） */
@@ -195,6 +204,7 @@ export interface DisplayLayout {
   height: number;
   browserUrl: string;
   pages: BrowserPage[];
+  activePage: number;
   panel: PanelRect;
   layoutMode: LayoutMode;
   splitRatio: number;   // 左ペインの幅の割合（0.1〜0.9）

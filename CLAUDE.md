@@ -24,7 +24,7 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 ### 設定 JSON（プロファイル）
 
-`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`SettingsSection.tsx`（control 画面の独立した「設定」セクション。接続設定ダイアログには置かない）が書いて `display-settings-update` を飛ばす。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` は今は先頭だけ開く。複数ページのタブ切り替えは未実装だが、JSON の形はそのために配列にしてある。
+`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`SettingsSection.tsx`（control 画面の独立した「設定」セクション。接続設定ダイアログには置かない）が書いて `display-settings-update` を飛ばす。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
 
 Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続はユーザートークンでのポーリングだけ。
 
@@ -35,10 +35,10 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 - **controlウィンドウ** (`control.html` → `src/control-renderer.ts` → `ControlApp.tsx`): Slack接続管理、チャンネル選択、表示設定のUI
 - **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし。ウィンドウ本体は不透明で、透過は上に重ねる子 webview（display-view / drag-surface）だけ。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
   - `browser-view`: 外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
-  - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する
+  - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する。**タブ**もここに並ぶ。**ブラウザ webview は1つだけ**で、タブの切り替えはそのタブの URL に遷移するだけ（`DisplayLayout::tabs`、`select_browser_tab` など）。タブごとに webview を作らないのは、あとから `add_child` した webview が Slack 表示の上に乗ってしまい、重なり順を変える API が無いため。切り替え時に Notion を読み直すのはこの代償。タブの `url` は `get_browser_url` の1秒ポーリングで「最後に開いていた URL」に更新して保存する。遷移直後は `webview.url()` がまだ前のページを返すので、`navigating` フラグが立っている間は書き込まない（`on_page_load` で下ろす）。タブの見出しは「人が付けた `title`（設定 JSON やダブルクリック）→ ページの `<title>`（`on_document_title_changed` で `document_title` に追従）→ ホスト名」の順。`document_title` は端末で開いた結果なので配布用 JSON には出さない。**favicon** は Tauri に取る API が無いので `favicon.rs` が Rust からオリジンのトップページ HTML の `<link rel="icon">` → `/favicon.ico` の順に取り、data URL にしてオリジンごとにメモリキャッシュする（`get_favicon`）。ログインが要るサイトでもトップページの HTML には大抵 icon の link があるので足りている
   - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): Slack 表示。float のときだけ見出しの mousedown で移動、右下の角でリサイズを始める（`begin_drag`）
   - `drag-surface` (`drag-surface.html` → `src/drag-surface.ts`): float では普段 `hide()`、split では境目の帯として出す。**ドラッグ中はウィンドウ全面に出して mousemove を受ける**。webview をまたぐとマウスイベントが途切れるため、動かしている webview 自身で追うとカーソルが少し外れただけでドラッグが切れる
-  - 位置・サイズは `apply_layout` が一括で決める。`window-state.json` に `layoutMode` / `panel` / `splitRatio` / `browserUrl` を保存。パネルの上端はバーより下に clamp する（見出しが隠れると二度とつかめない）
+  - 位置・サイズは `apply_layout` が一括で決める。`window-state.json` に `layoutMode` / `panel` / `splitRatio` / `pages` / `activePage` を保存（`browserUrl` は開いているタブの URL で、旧形式からの移行用に残している）。パネルの上端はバーより下に clamp する（見出しが隠れると二度とつかめない）
 
 ### フロントエンド → バックエンド通信
 
