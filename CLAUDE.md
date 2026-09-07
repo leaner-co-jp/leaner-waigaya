@@ -76,6 +76,7 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベ�
 - **接続イベント**: `slack-connected` / `slack-disconnected` / `slack-error`（String）/ `slack-warning`（String）/ `slack-debug`（String）。UI の接続状態は `connected` で true、`disconnected` / `error` で false。**接続は生きているが伝えたいこと**（一時的な取得失敗、レート制限、トークン更新）は `slack-warning` を使う。接続の生死と関係ない事象に `slack-error` を使うと、繋がっているのに UI が切断表示になる
 - **トークン更新の保存**: リフレッシュ後は `poller.rs` が `StorageState::save_config` で `slack-config.json` を書き直す。`update_config` は `user_token` が空なら OAuth 系フィールドを保持するので、フロントが古い config を投げても消えない。サインアウトは `clear_user_token` で明示的に消す
 - **macOS専用**: 子 webview の `transparent` + `macOSPrivateApi: true` はmacOSのみ有効。他OSでは透過表示が動作しない。**ウィンドウ本体は透過にしない**——透過ウィンドウは macOS が毎フレーム背後と合成するので、組み込みブラウザで Notion をスクロールしたときのカクつきが目立つ。ブラウザがウィンドウを敷き詰めているので本体の透過は要らない
+- **組み込みブラウザで Notion が Chrome よりカクつくのは WebKit の限界**: Safari で同じページを開いても同程度にカクつくことを確認済み（2026-09）。ウィンドウの透過を外しても、float / split を切り替えても差は出なかったので、透過・重なり・レイアウト側を疑って調べ直さないこと。Chromium 同梱に作り替える以外に縮める手は無い
 - **Auto-updater**: GitHub Releases の `latest.json` をエンドポイントとして自動更新。ビルド時は minisign 秘密鍵が必要（`tauri signer generate` で生成）。`ControlApp.tsx` が起動時にチェックし、更新があれば**同意を求めずダウンロード・適用して自動で再起動する**（古いバージョンが残ると多重起動の検知など新しい診断が効かないため）。失敗時は起動を止めず、バナーと再試行ボタンを出す
 - **ポート固定**: Vite は `1420` をstrict使用。`tauri:dev` 前に他プロセスが占有していると起動失敗する
 - **HMRポート**: Vite HMR はポート `1421` も使用する（`vite.config.ts` で設定）
