@@ -516,6 +516,10 @@ impl SlackClientState {
         self.inner.read().await.current_channel_name.clone()
     }
 
+    pub async fn is_connected(&self) -> bool {
+        self.inner.read().await.is_connected
+    }
+
     // --- 接続管理 ---
 
     pub async fn test_connection(&self) -> SlackConnectionResult {
@@ -1164,12 +1168,12 @@ impl SlackClientState {
         };
         log::info!("events_api: type={}{} ch={} watched={}", event_type_str, subtype_label, channel_str, watched);
         if !watched && !watched_ids_str.is_empty() {
-            let _ = app_handle.emit("slack-debug", format!(
+            crate::app_log::emit_slack_debug(&app_handle, format!(
                 "events_api: type={}{} ch={} watched=false (監視中: [{}])",
                 event_type_str, subtype_label, channel_str, watched_ids_str
             ));
         } else {
-            let _ = app_handle.emit("slack-debug", format!(
+            crate::app_log::emit_slack_debug(&app_handle, format!(
                 "events_api: type={}{} ch={} watched={}",
                 event_type_str, subtype_label, channel_str, watched
             ));
@@ -1222,7 +1226,7 @@ impl SlackClientState {
             );
             if !passthrough_subtype {
                 let st = event.subtype.as_deref().unwrap_or("");
-                let _ = app_handle.emit("slack-debug", format!(
+                crate::app_log::emit_slack_debug(&app_handle, format!(
                     "message スキップ: subtype={} ch={}", st, channel_str
                 ));
             } else if let Some(channel) = &event.channel {
@@ -1362,7 +1366,7 @@ impl SlackClientState {
                             });
                         }
                     } else {
-                        let _ = app_handle.emit("slack-debug", format!(
+                        crate::app_log::emit_slack_debug(&app_handle, format!(
                             "message スキップ: テキスト・画像なし ch={} user={}",
                             channel, user_id
                         ));

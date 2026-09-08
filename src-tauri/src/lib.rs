@@ -1,8 +1,11 @@
+mod app_log;
+mod aux_windows;
 mod commands;
 mod display_window;
 mod favicon;
 mod oauth;
 mod slack_client;
+mod startup;
 mod storage;
 
 use commands::{config, profile, slack};
@@ -27,8 +30,17 @@ pub fn run() {
             let storage_state = storage::StorageState::new(app_data_dir);
             app.manage(storage_state);
             app.manage(favicon::FaviconCache::default());
+            app.manage(app_log::LogStore::default());
 
             display_window::create(app)?;
+
+            // 設定・ログはメニューからも開ける
+            let menu = aux_windows::build_menu(app.handle())?;
+            app.set_menu(menu)?;
+            app.on_menu_event(|app, event| aux_windows::on_menu_event(app, event.id().as_ref()));
+
+            // 保存済みのトークンがあれば起動直後に接続する
+            startup::spawn(app.handle().clone());
 
             log::info!("Leaner Waigaya 起動完了");
             Ok(())
@@ -55,7 +67,13 @@ pub fn run() {
             display_window::begin_drag,
             display_window::preview_drag,
             display_window::end_drag,
+            // Settings / log windows
+            aux_windows::open_settings_window,
+            aux_windows::open_log_window,
+            app_log::get_logs,
+            app_log::clear_logs,
             // Slack commands
+            slack::get_session_status,
             slack::slack_connect,
             slack::slack_disconnect,
             slack::slack_oauth_sign_in,

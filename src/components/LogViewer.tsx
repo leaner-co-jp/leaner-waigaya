@@ -1,12 +1,13 @@
 import React, { useState } from "react"
-import { LogEntry, LogLevel } from "../hooks/useLogger"
+import { AppLogEntry } from "../lib/types"
 
 interface LogViewerProps {
-  logs: LogEntry[]
+  /** 新しいものが先頭 */
+  logs: AppLogEntry[]
   onClear: () => void
 }
 
-const levelStyle: Record<LogLevel, string> = {
+const levelStyle: Record<AppLogEntry["level"], string> = {
   info: "bg-gray-100 text-gray-600",
   warn: "bg-yellow-100 text-yellow-700",
   error: "bg-red-100 text-red-700",
@@ -22,8 +23,8 @@ const categoryStyle: Record<string, string> = {
   リアクション: "bg-pink-100 text-pink-700",
 }
 
-const formatTime = (date: Date) =>
-  date.toTimeString().slice(0, 8)
+const formatTime = (at: number) =>
+  new Date(at).toTimeString().slice(0, 8)
 
 export const LogViewer: React.FC<LogViewerProps> = ({ logs, onClear }) => {
   const [copied, setCopied] = useState(false)
@@ -31,7 +32,7 @@ export const LogViewer: React.FC<LogViewerProps> = ({ logs, onClear }) => {
   const handleCopy = () => {
     const text = [...logs]
       .reverse()
-      .map((e) => `${formatTime(e.timestamp)} [${e.category}] ${e.message}`)
+      .map((e) => `${formatTime(e.at)} [${e.category}] ${e.message}`)
       .join("\n")
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true)
@@ -65,14 +66,14 @@ export const LogViewer: React.FC<LogViewerProps> = ({ logs, onClear }) => {
           ログはまだありません
         </p>
       ) : (
-        <div className="max-h-56 overflow-y-auto space-y-1 font-mono text-xs">
+        <div className="max-h-[calc(100vh-7rem)] overflow-y-auto space-y-1 font-mono text-xs">
           {logs.map((entry) => (
             <div
               key={entry.id}
               className={`flex items-start gap-1.5 px-2 py-1 rounded ${levelStyle[entry.level]}`}
             >
               <span className="shrink-0 text-gray-400">
-                {formatTime(entry.timestamp)}
+                {formatTime(entry.at)}
               </span>
               <span
                 className={`shrink-0 px-1 rounded text-[10px] font-semibold ${

@@ -20,11 +20,11 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 ## Slack セットアップ
 
-利用者は control ウィンドウの「Slack でサインイン」でブラウザ許可するだけ。管理者側の Slack アプリ準備（PKCE 有効化、Redirect URLs、User Token Scopes、Client ID の渡し方）は README の「Slack アプリの準備」を参照。Client ID は動かす側の固有情報なのでコードには書かない。渡し方は2つあり、`SlackConfig::client_id`（設定 JSON で入る）が優先、空ならビルド埋め込み（リポジトリ直下の `.env`（git 管理外、雛形は `.env.example`）の `WAIGAYA_SLACK_CLIENT_ID` を `src-tauri/build.rs` がコンパイル時環境変数に流し、`oauth.rs` の `option_env!` で拾う。シェルの環境変数が既にあればそちらが優先。CI はリポジトリ変数で渡す）。解決は `oauth::resolve_client_id` に集約されていて、サインイン・リフレッシュ・`get_oauth_info` は全部ここを通す。
+利用者は設定ウィンドウ（表示パネルの歯車、またはメニューの「設定...」）の「Slack でサインイン」でブラウザ許可するだけ。管理者側の Slack アプリ準備（PKCE 有効化、Redirect URLs、User Token Scopes、Client ID の渡し方）は README の「Slack アプリの準備」を参照。Client ID は動かす側の固有情報なのでコードには書かない。渡し方は2つあり、`SlackConfig::client_id`（設定 JSON で入る）が優先、空ならビルド埋め込み（リポジトリ直下の `.env`（git 管理外、雛形は `.env.example`）の `WAIGAYA_SLACK_CLIENT_ID` を `src-tauri/build.rs` がコンパイル時環境変数に流し、`oauth.rs` の `option_env!` で拾う。シェルの環境変数が既にあればそちらが優先。CI はリポジトリ変数で渡す）。解決は `oauth::resolve_client_id` に集約されていて、サインイン・リフレッシュ・`get_oauth_info` は全部ここを通す。
 
 ### 設定 JSON（プロファイル）
 
-`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`SettingsSection.tsx`（control 画面の独立した「設定」セクション。接続設定ダイアログには置かない）が書いて `display-settings-update` を飛ばす。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
+`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`SettingsSection.tsx`（設定ウィンドウの独立した「設定」セクション。接続設定ダイアログには置かない）が書いて `display-settings-update` を飛ばす。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
 
 Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続はユーザートークンでのポーリングだけ。
 
@@ -32,11 +32,15 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 
 ### マルチウィンドウ構成
 
-- **controlウィンドウ** (`control.html` → `src/control-renderer.ts` → `ControlApp.tsx`): Slack接続管理、チャンネル選択、表示設定のUI
+常駐するのは display ウィンドウだけ。`tauri.conf.json` の `windows` は空で、コントロールウィンドウは撤去済み（v1.6 で分解）。以前 control が背負っていた仕事は3つに分かれた。**起動時の自動接続**（設定読込 → 接続テスト → 接続 → キャッシュ読込 → ユーザー取得 → 絵文字の鮮度確認）は `startup.rs` が Rust 側で走らせる。**メッセージの中継**（`TextQueue`）は display-view が直接持つ。**ログの保持**は `app_log.rs` のリングバッファ（300件）に移った。display ウィンドウを閉じるとアプリごと終了する（`CloseRequested` → `exit`）。
+
+- **settingsウィンドウ** (`settings.html` → `src/settings-renderer.ts` → `SettingsApp.tsx`): Slack接続管理、チャンネル選択、表示設定、プロファイルの入出力。`aux_windows.rs` の `open_settings_window` で開く普通の `WebviewWindow`（1つだけ。既にあれば前に出す）。開き口は表示パネル見出しの歯車とメニュー「設定...」（Cmd+,）。接続の生死は `get_session_status` で取り、`session-changed` / `slack-connected` / `slack-disconnected` / `slack-error` を合図に取り直す。「サンプルメッセージ」は `add-to-text-queue` を自分で emit して表示側に流す
+- **logウィンドウ** (`log.html` → `src/log-renderer.ts` → `LogApp.tsx`): メニュー「ウィンドウ > ログを表示」（Cmd+Shift+L）か設定画面の「ログを表示」で開く。開いたときに `get_logs` で履歴を取り、以降は `log-appended` で追いかける
+- **アプリメニュー**は `aux_windows::build_menu`。自前メニューにすると既定の「終了」と編集メニューが消えるので `PredefinedMenuItem` で入れ直している（編集メニューが無いと設定画面で Cmd+C / Cmd+V が効かない）
 - **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし。ウィンドウ本体は不透明で、透過は上に重ねる子 webview（display-view / drag-surface）だけ。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
   - `browser-view`: 外部サイト（Notion など）を素のブラウザとして表示。既定のデータディレクトリを共有するのでログイン状態は残る
   - `browser-bar` (`browser-bar.html` → `src/browser-bar.ts`): 上端のアドレスバー。空きは `data-tauri-drag-region` でウィンドウ移動に使う。戻る/進むは Tauri に API が無いので `webview.eval("history.back()")` で叩く。SPA の pushState は `on_page_load` に乗らないので1秒ごとに `get_browser_url` で追従する。**ページの切り替え**（内部名はタブ）もここにあり、UI は素の `<select>`。バーは高さ 36px の webview で HTML のドロップダウンははみ出せないが、`<select>` は macOS のネイティブメニューが開くので収まる。favicon は選択中のページの分だけ select の左に出す。**ブラウザ webview は1つだけ**で、ページの切り替えはそのページの URL に遷移するだけ（`DisplayLayout::tabs`、`select_browser_tab` など）。タブごとに webview を作らないのは、あとから `add_child` した webview が Slack 表示の上に乗ってしまい、重なり順を変える API が無いため。切り替え時に Notion を読み直すのはこの代償。タブの `url` は `get_browser_url` の1秒ポーリングで「最後に開いていた URL」に更新して保存する。遷移直後は `webview.url()` がまだ前のページを返すので、`navigating` フラグが立っている間は書き込まない（`on_page_load` で下ろす）。タブの見出しは「人が付けた `title`（設定 JSON やダブルクリック）→ ページの `<title>`（`on_document_title_changed` で `document_title` に追従。ただし遷移を頼んでから `Finished` までは `loading` フラグで受け付けない。読み込み中に「Notion」だけの仮タイトルが来て、覚えている見出しが潰れるため）→ ホスト名」の順。`document_title` はそのままでは配布用 JSON に出さず、`export_profile` が `title` が空のページに限って `document_title` を `title` に写して出す（受け取った側で開く前から名前が見えるように）。**favicon** は Tauri に取る API が無いので `favicon.rs` が Rust からオリジンのトップページ HTML の `<link rel="icon">` → `/favicon.ico` の順に取り、data URL にしてオリジンごとにメモリキャッシュする（`get_favicon`）。ログインが要るサイトでもトップページの HTML には大抵 icon の link があるので足りている
-  - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): Slack 表示。float のときだけ見出しの mousedown で移動、右下の角でリサイズを始める（`begin_drag`）
+  - `display-view` (`display.html` → `src/display-renderer.ts` → `DisplayApp.tsx`): Slack 表示。float のときだけ見出しの mousedown で移動、右下の角でリサイズを始める（`begin_drag`）。見出しには接続状態の丸（緑=接続中 / 黄=サインイン済み未接続 / 灰=未サインイン）と歯車があり、歯車は mousedown を `stopPropagation` してドラッグにしない。**未設定の案内**（`SetupGuide`）は、サインインしていないか監視チャンネルが0件で、かつメッセージが1件も無いときにパネル内に出す。自動更新（`useAutoUpdate`）もここで走らせ、進捗と失敗のバナーは見出しの下に出す
   - `drag-surface` (`drag-surface.html` → `src/drag-surface.ts`): float では普段 `hide()`、split では境目の帯として出す。**ドラッグ中はウィンドウ全面に出して mousemove を受ける**。webview をまたぐとマウスイベントが途切れるため、動かしている webview 自身で追うとカーソルが少し外れただけでドラッグが切れる
   - 位置・サイズは `apply_layout` が一括で決める。`window-state.json` に `layoutMode` / `panel` / `splitRatio` / `pages` / `activePage` を保存（`browserUrl` は開いているタブの URL で、旧形式からの移行用に残している）。パネルの上端はバーより下に clamp する（見出しが隠れると二度とつかめない）
 
@@ -49,6 +53,9 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 ### バックエンド（Rust: src-tauri/src/）
 
 - `lib.rs`: Tauriアプリセットアップとコマンド登録
+- `startup.rs`: 起動時の自動接続。サインイン後の取得（`refresh_users` / `refresh_emojis_if_stale`）もここの関数を `slack_oauth_sign_in` が呼ぶ
+- `aux_windows.rs`: 設定・ログウィンドウの生成とアプリメニュー
+- `app_log.rs`: アプリ内ログのリングバッファ。`emit_slack_debug` / `emit_slack_warning` / `emit_slack_error` は既存イベント名で emit しつつログにも積む。Slack 系イベントを出すときは `app_handle.emit` を直接叩かずこれを通す
 - `oauth.rs`: Slack OAuth（PKCE）。127.0.0.1 の一時 HTTP サーバーでリダイレクトを受け、`oauth.v2.access` でユーザートークンを取る。リフレッシュもここ
 - `slack_client.rs`: Slack Web API 呼び出し（チャンネル・ユーザー・絵文字・画像取得）と、メッセージ1件を表示側に流す `process_event`
 - `slack_client/poller.rs`: ユーザートークンでの `conversations.history` ポーリング。`connect()` がこれを起動し、`disconnect()` が止める
@@ -59,16 +66,16 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 
 - `src/lib/types.ts`: フロントエンド全体の型定義
 - `src/lib/tauri-api.ts`: Tauri IPC ラッパー（全 invoke/listen はここ経由）
-- `src/lib/TextQueue.ts`: displayウィンドウのメッセージキュー管理
+- `src/lib/TextQueue.ts`: display-view のメッセージキュー管理（`add-to-text-queue` を直接受けて描画に流す）
 - `src/lib/emoji-converter.ts`: Slack絵文字（`:name:`）→ Unicode/HTMLイメージ変換
 - `src/components/`: UI コンポーネント群（ChannelManager, DisplayWindow, SlackConnection, EmojiManager（カスタム絵文字管理）, UserManager（ユーザー情報キャッシュ）等）
-- `src/hooks/useLogger.ts`: コントロールUI用のログ管理（最大100件保持）
+- `src/hooks/useAutoUpdate.ts`: 自動更新の実行と進捗状態
 - `src/components/DisplaySettings.tsx`: 表示設定UI（フォントサイズ、速度、表示位置等）
-- `src/components/LogViewer.tsx`: コントロールUI内のログ表示コンポーネント
+- `src/components/LogViewer.tsx`: ログウィンドウの一覧表示（`AppLogEntry` を受ける）
 
 ### メッセージ表示フロー
 
-Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベント emit → Control側 `TextQueue` に蓄積 → `display-slack-message` で Display へ → `DisplayWindow.tsx` でFramer Motionアニメーション付き表示。画像付きメッセージはテキストを先に `add-to-text-queue`、画像は非同期取得後 `message-images-ready` → `display-message-images-update` で追送（5秒タイムアウト）
+Slack（ポーリング `poller.rs`）→ Rust `process_event` → `add-to-text-queue` emit → display-view の `TextQueue` に蓄積 → コールバックで `DisplayWindow.tsx` がFramer Motionアニメーション付き表示。画像付きメッセージはテキストを先に `add-to-text-queue`、画像は非同期取得後 `message-images-ready` で追送し `TextQueue.attachImages` が描画側に渡す（5秒タイムアウト）。ウィンドウをまたぐ中継イベント（`display-slack-message` / `display-message-images-update`）は無くなった
 
 ## Gotchas
 
@@ -81,7 +88,7 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベ�
 - **トークン更新の保存**: リフレッシュ後は `poller.rs` が `StorageState::save_config` で `slack-config.json` を書き直す。`update_config` は `user_token` が空なら OAuth 系フィールドを保持するので、フロントが古い config を投げても消えない。サインアウトは `clear_user_token` で明示的に消す
 - **macOS専用**: 子 webview の `transparent` + `macOSPrivateApi: true` はmacOSのみ有効。他OSでは透過表示が動作しない。**ウィンドウ本体は透過にしない**——透過ウィンドウは macOS が毎フレーム背後と合成するので、組み込みブラウザで Notion をスクロールしたときのカクつきが目立つ。ブラウザがウィンドウを敷き詰めているので本体の透過は要らない
 - **組み込みブラウザで Notion が Chrome よりカクつくのは WebKit の限界**: Safari で同じページを開いても同程度にカクつくことを確認済み（2026-09）。ウィンドウの透過を外しても、float / split を切り替えても差は出なかったので、透過・重なり・レイアウト側を疑って調べ直さないこと。Chromium 同梱に作り替える以外に縮める手は無い
-- **Auto-updater**: GitHub Releases の `latest.json` をエンドポイントとして自動更新。ビルド時は minisign 秘密鍵が必要（`tauri signer generate` で生成）。`ControlApp.tsx` が起動時にチェックし、更新があれば**同意を求めずダウンロード・適用して自動で再起動する**（古いバージョンが残ると多重起動の検知など新しい診断が効かないため）。失敗時は起動を止めず、バナーと再試行ボタンを出す
+- **Auto-updater**: GitHub Releases の `latest.json` をエンドポイントとして自動更新。ビルド時は minisign 秘密鍵が必要（`tauri signer generate` で生成）。display-view の `useAutoUpdate` が起動時にチェックし、更新があれば**同意を求めずダウンロード・適用して自動で再起動する**（古いバージョンが残ると多重起動の検知など新しい診断が効かないため）。失敗時は起動を止めず、バナーと再試行ボタンを出す
 - **ポート固定**: Vite は `1420` をstrict使用。`tauri:dev` 前に他プロセスが占有していると起動失敗する
 - **HMRポート**: Vite HMR はポート `1421` も使用する（`vite.config.ts` で設定）
 - **データ保存先**: 設定・ユーザー・絵文字データは `~/Library/Application Support/jp.co.leaner.waigaya/` に保存（`slack-config.json`, `users.json`, `emojis.json`, `window-state.json`）。displayウィンドウの幅・高さは `display_window.rs` の `watch_resize` が `Resized` イベントを500msデバウンスして保存し、起動時に復元する。保存時は既存の `window-state.json` を読んでから幅・高さだけ差し替える（URL と比率を消さないため）
@@ -89,7 +96,7 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベ�
 - **画像はサムネイルを先頭に置かない**: Slack のサムネイル（`thumb_480` 等）はファイル共有イベントの後に非同期で生成されるため、イベント到着時点では取得できないことがある。取得順は `url_private_download → url_private → thumb_480 → thumb_360` で、失敗したら次の候補に落ちる。`TextQueue.attachImages` は画像本体をキューに残さず Display へ転送するだけ
 - **表示設定は DisplayWindow 親で1回だけ読む**: `display-settings-update` イベントで再読込して props で配る。`MessageItem` ごとに setInterval で localStorage を読み直す構成には戻さない
 - **設定ファイルの書き込みはアトミック**: `storage.rs` の `write_atomic` が一時ファイル → rename で差し替える。`fs::write` 直書きだと書き込み途中の強制終了でトークン入りの `slack-config.json` が壊れる
-- **Viteマルチエントリ**: `control.html` と `display.html` が別エントリ。`vite.config.ts` の `rollupOptions.input` で管理
+- **Viteマルチエントリ**: `display.html` / `settings.html` / `log.html` / `browser-bar.html` / `drag-surface.html` が別エントリ。`vite.config.ts` の `rollupOptions.input` で管理
 - **`_queueAction` フラグ**: `SlackMessage._queueAction` はフロントエンド内部用（TextQueueへの追加指示）。Slack API由来ではない
 - **絵文字変換**: `emoji-converter.ts` の出力は HTML文字列。インナーHTMLとして描画するため、Slack API以外の入力を渡さないこと
 - **外部URLを開く**: `openUrl` from `@tauri-apps/plugin-opener`（Rust側 `tauri-plugin-opener = "2"` と対応）
@@ -97,7 +104,8 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → Tauriイベ�
 - **デバッグログ経路**: Rust → フロントエンドのデバッグ情報は `slack-debug`（String payload）イベント経由でLogViewerに届く
 - **slack-last-event イベント**: メッセージ/リアクション受信時にemitされ、フロントエンドで「最後の受信: X分前」を表示する。ポーリングでは静かなチャンネルで受信が無いのは正常なので警告は出さない
 - **Slackエラー変換**: `translate_slack_error()` (slack_client.rs) が `invalid_auth`/`token_expired`/`missing_scope` 等のエラーコードを日本語メッセージに変換
-- **画像追送イベント**: `message-images-ready`（Rust→Control）、`display-message-images-update`（Control→Display）。相関キーは `(channel, timestamp)` の組
+- **画像追送イベント**: `message-images-ready`（Rust→display-view）。相関キーは `(channel, timestamp)` の組
+- **新しいウィンドウを足したら capabilities にも**: `src-tauri/capabilities/default.json` の `windows` にラベルが無いと、その webview から invoke / listen が全部弾かれる
 
 ## コーディング規約
 

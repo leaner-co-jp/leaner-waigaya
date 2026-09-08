@@ -172,12 +172,11 @@ pub async fn import_profile(
     if !profile.channels.is_empty() && slack.current_config().await.has_user_token() {
         let result = slack.connect(app_handle.clone()).await;
         if !result.success {
-            let _ = app_handle.emit(
-                "slack-warning",
-                format!("設定は反映しましたが再接続に失敗: {}", result.error.unwrap_or_default()),
+            crate::app_log::emit_slack_warning(&app_handle, format!("設定は反映しましたが再接続に失敗: {}", result.error.unwrap_or_default()),
             );
         }
     }
 
+    let _ = app_handle.emit("session-changed", ());
     Ok(ProfileImportResult { success: true, error: None, applied, display: profile.display })
 }

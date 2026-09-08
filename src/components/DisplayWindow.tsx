@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { SlackMessage, ReactionData, SlackReactionEvent, DisplayMessageImagesUpdate, LayoutMode } from "../lib/types"
+import { SlackMessage, ReactionData, SlackReactionEvent, DisplayMessageImagesUpdate, LayoutMode, SessionStatus } from "../lib/types"
 import { tauriAPI } from "../lib/tauri-api"
 import { getDisplaySettings, DisplaySettings } from "./DisplaySettings"
 import { emojiConverter } from "../lib/emoji-converter"
+import { textQueue } from "../lib/TextQueue"
+import { useAutoUpdate } from "../hooks/useAutoUpdate"
 
 interface DisplayMessage extends SlackMessage {
   id: string
@@ -39,7 +41,10 @@ export const DisplayWindow: React.FC = () => {
   // 表示設定は親で1回だけ持つ。以前は MessageItem ごとに1秒間隔で localStorage を
   // 読み直していたので、20件表示で毎秒20回の JSON.parse と再描画が走っていた。
   const [displaySettings, setDisplaySettings] = useState<DisplaySettings>(getDisplaySettings())
+  // 接続状態。見出しの丸の色と、未設定のときの案内に使う
+  const [session, setSession] = useState<SessionStatus | null>(null)
   const dark = usePrefersDark()
+  const update = useAutoUpdate()
 
   useEffect(() => {
     // 初期チャンネル名を取得
@@ -112,11 +117,27 @@ export const DisplayWindow: React.FC = () => {
       })
     }
 
-    const cleanupMessageListener =
-      tauriAPI.onDisplaySlackMessage(handleMessage)
+    // Rust からの新着は TextQueue に溜め、キューが吐いた順に描画する。
+    // 以前はコントロールウィンドウが中継していたが、表示側で直接受ける
+    textQueue.setMessageCallback(handleMessage)
+    textQueue.setImagesUpdatedCallback(handleImagesUpdate)
+    const cleanupQueueListener = tauriAPI.onAddToTextQueue((message) => {
+      const clean = { ...message }
+      delete clean._queueAction
+      textQueue.addSlackMessage(clean)
+    })
+    const cleanupImagesReadyListener = tauriAPI.onMessageImagesReady(({ channel, timestamp, images }) => {
+      textQueue.attachImages(channel, timestamp, images)
+    })
 
-    const cleanupImagesUpdateListener =
-      tauriAPI.onDisplayMessageImagesUpdate(handleImagesUpdate)
+    const refreshSession = () => tauriAPI.getSessionStatus().then(setSession).catch(() => {})
+    refreshSession()
+    const cleanupSessionListeners = [
+      tauriAPI.onSessionChanged(refreshSession),
+      tauriAPI.onSlackConnected(refreshSession),
+      tauriAPI.onSlackDisconnected(refreshSession),
+      tauriAPI.onSlackError(refreshSession),
+    ]
 
     const cleanupReactionListener =
       tauriAPI.onSlackReaction(handleReaction)
@@ -147,8 +168,10 @@ export const DisplayWindow: React.FC = () => {
     )
 
     return () => {
-      cleanupMessageListener()
-      cleanupImagesUpdateListener()
+      cleanupQueueListener()
+      cleanupImagesReadyListener()
+      cleanupSessionListeners.forEach((fn) => fn())
+      textQueue.clear()
       cleanupReactionListener()
       cleanupEmojiListener()
       cleanupSettingsListener()
@@ -183,11 +206,49 @@ export const DisplayWindow: React.FC = () => {
           dark ? "bg-black text-white" : "bg-gray-200 text-gray-900"
         } ${layoutMode === "float" ? "cursor-move" : ""}`}
       >
-        <span className="truncate">#{channelName}</span>
-        {appVersion && (
-          <span className={`shrink-0 ${dark ? "text-gray-400" : "text-gray-500"}`}>v{appVersion}</span>
-        )}
+        <span className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={`shrink-0 inline-block w-2 h-2 rounded-full ${
+              session?.connected ? "bg-green-500" : session?.signedIn ? "bg-yellow-400" : "bg-gray-400"
+            }`}
+            title={session?.connected ? "Slack に接続中" : session?.signedIn ? "未接続" : "サインインしていません"}
+          />
+          <span className="truncate">#{channelName}</span>
+        </span>
+        <span className="shrink-0 flex items-center gap-2">
+          {appVersion && (
+            <span className={dark ? "text-gray-400" : "text-gray-500"}>v{appVersion}</span>
+          )}
+          {/* 歯車で設定ウィンドウを開く。見出しはパネルのドラッグ開始でもあるので mousedown を止める */}
+          <button
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => tauriAPI.openSettingsWindow().catch(() => {})}
+            onMouseEnter={() => tauriAPI.setCursor("default").catch(() => {})}
+            onMouseLeave={() => layoutMode === "float" && tauriAPI.setCursor("move").catch(() => {})}
+            className={`leading-none text-sm rounded px-1 ${
+              dark ? "hover:bg-white/20" : "hover:bg-black/10"
+            }`}
+            title="設定"
+            aria-label="設定を開く"
+          >
+            ⚙
+          </button>
+        </span>
       </div>
+      {update.phase === "installing" && (
+        <div className={`px-2 py-1 text-xs ${dark ? "bg-blue-900/80 text-blue-100" : "bg-blue-100 text-blue-900"}`}>
+          v{update.version} に更新しています{update.percent === null ? "..." : `（${update.percent}%）`}。完了すると自動で再起動します
+        </div>
+      )}
+      {update.phase === "failed" && (
+        <div className={`px-2 py-1 text-xs flex items-center justify-between gap-2 ${dark ? "bg-amber-900/80 text-amber-100" : "bg-amber-100 text-amber-900"}`}>
+          <span className="truncate">自動更新に失敗しました（{update.message}）</span>
+          <button onClick={update.retry} className="shrink-0 underline">再試行</button>
+        </div>
+      )}
+      {session && messages.length === 0 && (!session.signedIn || session.channelCount === 0) && (
+        <SetupGuide session={session} dark={dark} />
+      )}
       {/* float では右下の角でリサイズ */}
       {layoutMode === "float" && (
         <div
@@ -212,6 +273,37 @@ export const DisplayWindow: React.FC = () => {
           ))}
         </AnimatePresence>
       </div>
+    </div>
+  )
+}
+
+/**
+ * 未設定のときの案内。サインインしていない、監視チャンネルが無い、のどちらかで出す。
+ * コントロールウィンドウが無くなったので、起動して何も出ないときに次の一手をここで示す
+ */
+const SetupGuide: React.FC<{ session: SessionStatus; dark: boolean }> = ({ session, dark }) => {
+  const heading = !session.signedIn
+    ? "Slack にサインインすると、ここに会話が流れます"
+    : "監視するチャンネルを選んでください"
+  const detail = !session.signedIn
+    ? session.clientIdConfigured
+      ? "設定を開いて「接続設定」から「Slack でサインイン」を押してください。ブラウザで許可するだけで、トークンの手入力は要りません。"
+      : "Slack アプリの Client ID が未設定です。配布された設定 JSON を、設定の「インポート」から貼り付けてください。"
+    : "設定の「チャンネル管理」から表示したいチャンネルを追加してください。"
+  return (
+    <div
+      className={`m-2 p-3 rounded-lg text-sm leading-relaxed ${
+        dark ? "bg-black/60 text-gray-100" : "bg-white/80 text-gray-800"
+      }`}
+    >
+      <div className="font-semibold mb-1">{heading}</div>
+      <p className="text-xs opacity-80 mb-2">{detail}</p>
+      <button
+        onClick={() => tauriAPI.openSettingsWindow().catch(() => {})}
+        className="text-xs font-semibold rounded px-3 py-1 bg-[#4A154B] text-white hover:bg-[#611f69]"
+      >
+        設定を開く
+      </button>
     </div>
   )
 }

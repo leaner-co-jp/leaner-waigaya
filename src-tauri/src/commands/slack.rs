@@ -9,6 +9,33 @@ use tauri::{AppHandle, Emitter, State};
 
 // --- 接続管理 ---
 
+/// 表示パネルや設定画面が「今どういう状態か」を知るための一括問い合わせ。
+/// 変化したときは `session-changed` が飛ぶので、それを合図に取り直す
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionStatus {
+    /// ユーザートークンを持っているか
+    pub signed_in: bool,
+    /// ポーリングが動いていて Slack と話せているか
+    pub connected: bool,
+    pub client_id_configured: bool,
+    pub channel_count: usize,
+    pub team_name: String,
+}
+
+#[tauri::command]
+pub async fn get_session_status(slack: State<'_, SlackClientState>) -> Result<SessionStatus, String> {
+    let config = slack.current_config().await;
+    let client_id_configured = !crate::oauth::resolve_client_id(&config.client_id).is_empty();
+    Ok(SessionStatus {
+        signed_in: config.has_user_token(),
+        connected: slack.is_connected().await,
+        client_id_configured,
+        channel_count: config.channels.len(),
+        team_name: config.team_name.clone(),
+    })
+}
+
 #[tauri::command]
 pub async fn slack_connect(
     config: SlackConfig,
@@ -21,7 +48,9 @@ pub async fn slack_connect(
     // 先に開いている Display の見出しへ知らせる
     slack.fill_channel_names(&storage).await;
     let _ = app_handle.emit("channel-updated", &slack.get_current_channel_name().await);
-    Ok(slack.connect(app_handle).await)
+    let result = slack.connect(app_handle.clone()).await;
+    let _ = app_handle.emit("session-changed", ());
+    Ok(result)
 }
 
 #[tauri::command]
@@ -74,7 +103,18 @@ pub async fn slack_oauth_sign_in(
     // 設定 JSON から ID だけ入れたチャンネルは名前が無いので、サインインできた今埋める
     slack.fill_channel_names(&storage).await;
     let _ = app_handle.emit("channel-updated", &slack.get_current_channel_name().await);
-    Ok(slack.connect(app_handle).await)
+    crate::app_log::info(&app_handle, "接続", format!("サインイン成功: {}", config.team_name));
+    let result = slack.connect(app_handle.clone()).await;
+    let _ = app_handle.emit("session-changed", ());
+    if result.success {
+        // 以前はフロントが接続後に叩いていた。ユーザー名解決に要るので続けて取る
+        let app = app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::startup::refresh_users(&app).await;
+            crate::startup::refresh_emojis_if_stale(&app).await;
+        });
+    }
+    Ok(result)
 }
 
 /// サインアウト。ポーリングを止めてユーザートークン一式を消す
@@ -82,13 +122,18 @@ pub async fn slack_oauth_sign_in(
 pub async fn slack_sign_out(
     slack: State<'_, SlackClientState>,
     storage: State<'_, StorageState>,
+    app_handle: AppHandle,
 ) -> Result<SlackConnectionResult, String> {
     slack.disconnect().await;
     let config = slack.clear_user_token().await;
-    match storage.save_config(&config) {
-        Ok(()) => Ok(SlackConnectionResult { success: true, error: None }),
-        Err(e) => Ok(SlackConnectionResult { success: false, error: Some(e) }),
-    }
+    let result = match storage.save_config(&config) {
+        Ok(()) => SlackConnectionResult { success: true, error: None },
+        Err(e) => SlackConnectionResult { success: false, error: Some(e) },
+    };
+    crate::app_log::info(&app_handle, "接続", "Slack からサインアウト");
+    let _ = app_handle.emit("slack-disconnected", ());
+    let _ = app_handle.emit("session-changed", ());
+    Ok(result)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -156,6 +201,8 @@ pub async fn slack_add_channel(
     if result.success {
         let channel_name = slack.get_current_channel_name().await;
         let _ = app_handle.emit("channel-updated", &channel_name);
+        let _ = app_handle.emit("session-changed", ());
+        crate::app_log::info(&app_handle, "チャンネル", format!("監視チャンネルを追加: {}", channel_id));
     }
 
     Ok(result)
@@ -175,6 +222,8 @@ pub async fn slack_remove_channel(
     if result.success {
         let channel_name = slack.get_current_channel_name().await;
         let _ = app_handle.emit("channel-updated", &channel_name);
+        let _ = app_handle.emit("session-changed", ());
+        crate::app_log::info(&app_handle, "チャンネル", format!("監視チャンネルを外した: {}", channel_id));
     }
 
     Ok(result)

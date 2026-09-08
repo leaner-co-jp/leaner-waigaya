@@ -19,6 +19,25 @@ export interface OAuthInfo {
   userScopes: string;
 }
 
+/** 接続まわりの今の状態。変化は `session-changed` イベントで知らされる */
+export interface SessionStatus {
+  signedIn: boolean;
+  connected: boolean;
+  clientIdConfigured: boolean;
+  channelCount: number;
+  teamName: string;
+}
+
+/** Rust 側に溜めているアプリ内ログの1件 */
+export interface AppLogEntry {
+  id: number;
+  /** UNIX ミリ秒 */
+  at: number;
+  level: 'info' | 'warn' | 'error';
+  category: string;
+  message: string;
+}
+
 /** ブラウザのタブ（設定 JSON で配る）。url はそのタブで最後に開いていた URL */
 export interface BrowserPage {
   /** 人が付けた名前。空ならページのタイトルを出す */

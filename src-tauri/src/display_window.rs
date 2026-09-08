@@ -331,6 +331,12 @@ fn watch_resize(app_handle: AppHandle, window: Window) {
     let generation = Arc::new(AtomicU64::new(0));
     let window_ = window.clone();
     window.on_window_event(move |event| {
+        // 表示ウィンドウが唯一の常駐ウィンドウなので、閉じたらアプリごと終わる。
+        // 設定やログのウィンドウだけが残って操作できなくなるのを防ぐ
+        if let WindowEvent::CloseRequested { .. } = event {
+            app_handle.exit(0);
+            return;
+        }
         let WindowEvent::Resized(size) = event else {
             return;
         };

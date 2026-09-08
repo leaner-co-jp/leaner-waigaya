@@ -103,9 +103,7 @@ impl SlackClientState {
         let mut interval = tokio::time::interval(POLL_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        let _ = app_handle.emit(
-            "slack-debug",
-            format!("ポーリング開始（{}秒間隔）", POLL_INTERVAL.as_secs()),
+        crate::app_log::emit_slack_debug(&app_handle, format!("ポーリング開始（{}秒間隔）", POLL_INTERVAL.as_secs()),
         );
 
         loop {
@@ -124,6 +122,7 @@ impl SlackClientState {
                         connected_notified = true;
                         inner.write().await.is_connected = true;
                         let _ = app_handle.emit("slack-connected", ());
+                        crate::app_log::info(&app_handle, "接続", "Slack に接続（ポーリング開始）");
                     }
                     t
                 }
@@ -132,7 +131,7 @@ impl SlackClientState {
                     return;
                 }
                 Err(PollError::Transient(msg)) => {
-                    let _ = app_handle.emit("slack-warning", msg);
+                    crate::app_log::emit_slack_warning(&app_handle, msg);
                     continue;
                 }
                 Err(PollError::RateLimited(d)) => {
@@ -160,12 +159,10 @@ impl SlackClientState {
                     }
                     Err(PollError::Transient(msg)) => {
                         log::warn!("ポーリング失敗 ch={}: {}", channel, msg);
-                        let _ = app_handle.emit("slack-warning", format!("取得失敗（{}）: {}", channel, msg));
+                        crate::app_log::emit_slack_warning(&app_handle, format!("取得失敗（{}）: {}", channel, msg));
                     }
                     Err(PollError::RateLimited(d)) => {
-                        let _ = app_handle.emit(
-                            "slack-warning",
-                            format!("Slack のレート制限に当たったので {}秒待ちます", d.as_secs()),
+                        crate::app_log::emit_slack_warning(&app_handle, format!("Slack のレート制限に当たったので {}秒待ちます", d.as_secs()),
                         );
                         tokio::time::sleep(d).await;
                         break;
@@ -174,6 +171,7 @@ impl SlackClientState {
             }
         }
         let _ = app_handle.emit("slack-disconnected", ());
+        crate::app_log::warn(&app_handle, "接続", "Slack から切断");
     }
 
     async fn mark_disconnected(
@@ -182,7 +180,7 @@ impl SlackClientState {
         msg: &str,
     ) {
         inner.write().await.is_connected = false;
-        let _ = app_handle.emit("slack-error", msg.to_string());
+        crate::app_log::emit_slack_error(app_handle, msg);
     }
 
     /// 失効が近ければリフレッシュして保存する。使うトークンを返す。
@@ -226,9 +224,9 @@ impl SlackClientState {
                 };
                 let storage = app_handle.state::<crate::storage::StorageState>();
                 if let Err(e) = storage.save_config(&config) {
-                    let _ = app_handle.emit("slack-warning", format!("更新したトークンの保存に失敗: {}", e));
+                    crate::app_log::emit_slack_warning(app_handle, format!("更新したトークンの保存に失敗: {}", e));
                 }
-                let _ = app_handle.emit("slack-debug", "ユーザートークンを更新しました".to_string());
+                crate::app_log::emit_slack_debug(app_handle, "ユーザートークンを更新しました");
                 Ok(t.access_token)
             }
             Err(e) => {
@@ -351,18 +349,14 @@ impl SlackClientState {
         state.messages = next_snapshots;
 
         if first_run {
-            let _ = app_handle.emit(
-                "slack-debug",
-                format!("{} の現在位置を記録（{}件）。これ以降の投稿を表示します", channel, messages.len()),
+            crate::app_log::emit_slack_debug(&app_handle, format!("{} の現在位置を記録（{}件）。これ以降の投稿を表示します", channel, messages.len()),
             );
             return Ok(());
         }
 
         new_messages.reverse();
         if !new_messages.is_empty() {
-            let _ = app_handle.emit(
-                "slack-debug",
-                format!("polling: {} に新着 {}件", channel, new_messages.len()),
+            crate::app_log::emit_slack_debug(&app_handle, format!("polling: {} に新着 {}件", channel, new_messages.len()),
             );
         }
         for msg in new_messages {

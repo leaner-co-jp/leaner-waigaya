@@ -4,8 +4,17 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayMessageImagesUpdate, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult, BrowserTabs
+  EmojiListResult, SlackReactionEvent, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult, BrowserTabs,
+  SessionStatus, AppLogEntry, MessageImagesReady
 } from './types';
+
+/** listen() の Promise を同期的な解除関数に包む（Strict Mode の二重マウントで解除漏れしないように） */
+function subscribe<T>(event: string, callback: (payload: T) => void): () => void {
+  let unlisten: (() => void) | null = null;
+  let cancelled = false;
+  listen<T>(event, (e) => callback(e.payload)).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+  return () => { cancelled = true; if (unlisten) unlisten(); };
+}
 
 /**
  * Tauri APIラッパー
@@ -40,37 +49,41 @@ export const tauriAPI = {
   importProfile: (json: string): Promise<ProfileImportResult> =>
     invoke('import_profile', { json }),
 
-  // メッセージング
-  displaySlackMessage: (message: SlackMessage): void => {
-    emit('display-slack-message', message);
+  // 接続状態
+  getSessionStatus: (): Promise<SessionStatus> =>
+    invoke('get_session_status'),
+  onSessionChanged: (callback: () => void): (() => void) =>
+    subscribe<unknown>('session-changed', () => callback()),
+  onSlackConnected: (callback: () => void): (() => void) =>
+    subscribe<unknown>('slack-connected', () => callback()),
+  onSlackDisconnected: (callback: () => void): (() => void) =>
+    subscribe<unknown>('slack-disconnected', () => callback()),
+  onSlackError: (callback: (message: string) => void): (() => void) =>
+    subscribe<string>('slack-error', callback),
+  onSlackLastEvent: (callback: (unixSeconds: number) => void): (() => void) =>
+    subscribe<number>('slack-last-event', callback),
+
+  // 設定・ログのウィンドウ
+  openSettingsWindow: (): Promise<void> =>
+    invoke('open_settings_window'),
+  openLogWindow: (): Promise<void> =>
+    invoke('open_log_window'),
+  getLogs: (): Promise<AppLogEntry[]> =>
+    invoke('get_logs'),
+  clearLogs: (): Promise<void> =>
+    invoke('clear_logs'),
+  onLogAppended: (callback: (entry: AppLogEntry) => void): (() => void) =>
+    subscribe<AppLogEntry>('log-appended', callback),
+
+  // メッセージング。Rust が `add-to-text-queue` で流し、表示側の TextQueue が直接受ける。
+  // 設定画面の「サンプルメッセージ」も同じイベント名で emit するので、表示側は区別しない
+  addToTextQueue: (message: SlackMessage): void => {
+    emit('add-to-text-queue', message);
   },
-  displayMessageImagesUpdate: (update: DisplayMessageImagesUpdate): void => {
-    emit('display-message-images-update', update);
-  },
-  onDisplaySlackMessage: (callback: (message: SlackMessage) => void): (() => void) => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    listen<SlackMessage>('display-slack-message', (event) => {
-      callback(event.payload);
-    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
-    return () => { cancelled = true; if (unlisten) unlisten(); };
-  },
-  onDisplayMessageImagesUpdate: (callback: (update: DisplayMessageImagesUpdate) => void): (() => void) => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    listen<DisplayMessageImagesUpdate>('display-message-images-update', (event) => {
-      callback(event.payload);
-    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
-    return () => { cancelled = true; if (unlisten) unlisten(); };
-  },
-  onAddToTextQueue: (callback: (message: SlackMessage) => void): (() => void) => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    listen<SlackMessage>('add-to-text-queue', (event) => {
-      callback(event.payload);
-    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
-    return () => { cancelled = true; if (unlisten) unlisten(); };
-  },
+  onAddToTextQueue: (callback: (message: SlackMessage) => void): (() => void) =>
+    subscribe<SlackMessage>('add-to-text-queue', callback),
+  onMessageImagesReady: (callback: (payload: MessageImagesReady) => void): (() => void) =>
+    subscribe<MessageImagesReady>('message-images-ready', callback),
   onSlackReaction: (callback: (event: SlackReactionEvent) => void): (() => void) => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;

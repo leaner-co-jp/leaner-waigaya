@@ -3,8 +3,9 @@
   "identifier": "default",
   "description": "Capability for the main windows",
   "windows": [
-    "control",
-    "display"
+    "display",
+    "settings",
+    "log"
   ],
   "permissions": [
     "core:default",

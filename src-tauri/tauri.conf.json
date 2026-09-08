@@ -11,17 +11,7 @@
   },
   "app": {
     "withGlobalTauri": false,
-    "windows": [
-      {
-        "label": "control",
-        "title": "Waigaya - コントロール",
-        "url": "/control.html",
-        "width": 800,
-        "height": 1200,
-        "resizable": true,
-        "fullscreen": false
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     },
