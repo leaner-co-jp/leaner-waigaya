@@ -1,6 +1,6 @@
 import React, { useState } from "react"
 import { tauriAPI } from "../lib/tauri-api"
-import { getDisplaySettings } from "./DisplaySettings"
+import { getDisplaySettings } from "../lib/display-settings"
 
 const DISPLAY_SETTINGS_KEY = "waigayaDisplaySettings"
 

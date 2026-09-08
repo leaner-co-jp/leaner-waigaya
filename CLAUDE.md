@@ -34,7 +34,7 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 
 常駐するのは display ウィンドウだけ。`tauri.conf.json` の `windows` は空で、コントロールウィンドウは撤去済み（v1.6 で分解）。以前 control が背負っていた仕事は3つに分かれた。**起動時の自動接続**（設定読込 → 接続テスト → 接続 → キャッシュ読込 → ユーザー取得 → 絵文字の鮮度確認）は `startup.rs` が Rust 側で走らせる。**メッセージの中継**（`TextQueue`）は display-view が直接持つ。**ログの保持**は `app_log.rs` のリングバッファ（300件）に移った。display ウィンドウを閉じるとアプリごと終了する（`CloseRequested` → `exit`）。
 
-- **settingsウィンドウ** (`settings.html` → `src/settings-renderer.ts` → `SettingsApp.tsx`): Slack接続管理、チャンネル選択、表示設定、絵文字管理。`aux_windows.rs` の `open_settings_window` で開く普通の `WebviewWindow`（1つだけ。既にあれば前に出す）。開き口は表示パネル見出しの歯車とメニュー「設定...」（Cmd+,）。接続の生死は `get_session_status` で取り、`session-changed` / `slack-connected` / `slack-disconnected` / `slack-error` を合図に取り直す
+- **settingsウィンドウ** (`settings.html` → `src/settings-renderer.ts` → `SettingsApp.tsx`): Slack接続管理、チャンネル選択、絵文字管理。表示設定の UI は無い（フォントサイズは設定 JSON で配る）。`aux_windows.rs` の `open_settings_window` で開く普通の `WebviewWindow`（1つだけ。既にあれば前に出す）。開き口は表示パネル見出しの歯車とメニュー「設定...」（Cmd+,）。接続の生死は `get_session_status` で取り、`session-changed` / `slack-connected` / `slack-disconnected` / `slack-error` を合図に取り直す
 - **logウィンドウ** (`log.html` → `src/log-renderer.ts` → `LogApp.tsx`): メニュー「ウィンドウ > ログを表示」（Cmd+Shift+L）か設定画面の「ログを表示」で開く。開いたときに `get_logs` で履歴を取り、以降は `log-appended` で追いかける
 - **アプリメニュー**は `aux_windows::build_menu`。自前メニューにすると既定の「終了」と編集メニューが消えるので `PredefinedMenuItem` で入れ直している（編集メニューが無いと設定画面で Cmd+C / Cmd+V が効かない）
 - **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし。ウィンドウ本体は不透明で、透過は上に重ねる子 webview（display-view / drag-surface）だけ。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
@@ -70,7 +70,7 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 - `src/lib/emoji-converter.ts`: Slack絵文字（`:name:`）→ Unicode/HTMLイメージ変換
 - `src/components/`: UI コンポーネント群（ChannelManager, DisplayWindow, SlackConnection, EmojiManager（カスタム絵文字管理）, UserManager（ユーザー情報キャッシュ）等）
 - `src/hooks/useAutoUpdate.ts`: 自動更新の実行と進捗状態
-- `src/components/DisplaySettings.tsx`: 表示設定UI（フォントサイズ、速度、表示位置等）
+- `src/lib/display-settings.ts`: 表示設定（フォントサイズ）の読み出しと既定値。手で変える UI は無く、設定 JSON のインポートでだけ変わる
 - `src/components/LogViewer.tsx`: ログウィンドウの一覧表示（`AppLogEntry` を受ける）
 
 ### メッセージ表示フロー

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from "react"
 import { SlackConfig, OAuthInfo, SessionStatus } from "./lib/types"
 import { tauriAPI } from "./lib/tauri-api"
 import { ChannelManager } from "./components/ChannelManager"
-import { DisplaySettingsComponent } from "./components/DisplaySettings"
 import { EmojiManager } from "./components/EmojiManager"
 import { UserManager } from "./components/UserManager"
 
@@ -27,7 +26,6 @@ export const SettingsApp: React.FC = () => {
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [oauthInfo, setOauthInfo] = useState<OAuthInfo | null>(null)
   const [showConnectionDialog, setShowConnectionDialog] = useState(false)
-  const [showDisplaySettings, setShowDisplaySettings] = useState(false)
   const [showEmojiManager, setShowEmojiManager] = useState(false)
   const [lastEventAt, setLastEventAt] = useState<Date | null>(null)
 
@@ -192,16 +190,10 @@ export const SettingsApp: React.FC = () => {
           <ChannelManager isConnected={session.connected} />
         </div>
 
-        {/* 表示まわり */}
+        {/* カスタム絵文字 */}
         <div className="mb-5">
           <div className="bg-white p-4 rounded-xl shadow-md">
-            <h3 className="font-semibold text-lg mb-3">🎨 表示</h3>
-            <button
-              onClick={() => setShowDisplaySettings(true)}
-              className="bg-purple-600 text-white px-4 py-2 rounded-sm hover:bg-purple-800 mr-2 mb-2"
-            >
-              表示設定
-            </button>
+            <h3 className="font-semibold text-lg mb-3">📙 絵文字</h3>
             <button
               onClick={() => setShowEmojiManager(true)}
               className="bg-yellow-600 text-white px-4 py-2 rounded-sm hover:bg-yellow-800 mr-2 mb-2 disabled:opacity-50"
@@ -270,12 +262,6 @@ export const SettingsApp: React.FC = () => {
             </div>
           </div>
         )}
-
-        <DisplaySettingsComponent
-          isOpen={showDisplaySettings}
-          onClose={() => setShowDisplaySettings(false)}
-          onSettingsChange={() => {}}
-        />
 
         <EmojiManager
           isOpen={showEmojiManager}
