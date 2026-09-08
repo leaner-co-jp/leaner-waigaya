@@ -16,6 +16,9 @@ const addPageButton = document.getElementById('add-page') as HTMLButtonElement;
 const closePageButton = document.getElementById('close-page') as HTMLButtonElement;
 const importButton = document.getElementById('import') as HTMLButtonElement;
 const exportButton = document.getElementById('export') as HTMLButtonElement;
+const zoomInButton = document.getElementById('zoom-in') as HTMLButtonElement;
+const zoomOutButton = document.getElementById('zoom-out') as HTMLButtonElement;
+const zoomLevelButton = document.getElementById('zoom-level') as HTMLButtonElement;
 
 // 入力中は外から URL を書き換えない（ユーザーが打っている途中で消えないように）
 let editing = false;
@@ -64,8 +67,20 @@ tauriAPI
     showUrl(layout.browserUrl);
     showLayout(layout.layoutMode);
     showTabs({ pages: layout.pages, active: layout.activePage });
+    showZoom(layout.zoom);
   })
   .catch(() => {});
+
+// 文字の大きさ。Rust が保存し、ブラウザのズームと Slack 表示の文字サイズに同じ倍率を当てる
+function showZoom(zoom: number) {
+  zoomLevelButton.textContent = `${Math.round(zoom * 100)}%`;
+}
+const stepZoom = (direction: 'in' | 'out' | 'reset') =>
+  tauriAPI.stepZoom(direction).catch((e) => console.error('文字の大きさの変更に失敗:', e));
+zoomInButton.addEventListener('click', () => stepZoom('in'));
+zoomOutButton.addEventListener('click', () => stepZoom('out'));
+zoomLevelButton.addEventListener('click', () => stepZoom('reset'));
+tauriAPI.onZoomChanged(showZoom);
 tauriAPI.onBrowserUrlChanged(showUrl);
 setInterval(() => {
   tauriAPI.getBrowserUrl().then(showUrl).catch(() => {});

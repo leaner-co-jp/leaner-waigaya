@@ -4,12 +4,12 @@
 //! ブラウザで開くページ・レイアウト・表示設定が揃うようにする。ローカルの保存ファイル
 //! （`slack-config.json` / `window-state.json`）をそのまま出すのではなく、人に渡してよい
 //! 項目だけを抜いた別の型にしている。トークンやパネル位置のような端末ごとの状態は含めない。
-//! 表示設定（フォント・色）はフロントの localStorage にあるので、Rust は中身を見ずに
-//! `serde_json::Value` のまま素通しする。
+//! 表示設定は文字の大きさの倍率（`display.zoom`）だけで、`window-state.json` に入る。
+//! 旧形式の `display.fontSize`（px）も受け、既定の 17px に対する比で倍率に直す。
 
 use crate::display_window;
 use crate::slack_client::SlackClientState;
-use crate::storage::{BrowserPage, LayoutMode, StorageState};
+use crate::storage::{clamp_zoom, BrowserPage, LayoutMode, StorageState};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
@@ -32,9 +32,31 @@ pub struct WaigayaProfile {
     /// 省略時は今のレイアウトを変えない
     #[serde(default)]
     pub layout_mode: Option<LayoutMode>,
-    /// 表示設定（フロントの `DisplaySettings`）。省略時は変えない
+    /// 表示設定。省略時は変えない
     #[serde(default)]
-    pub display: Option<serde_json::Value>,
+    pub display: Option<DisplayProfile>,
+}
+
+/// 表示設定。`zoom` が倍率（1.0 が等倍）。`font_size` は旧形式の Slack 表示の文字サイズ（px）で、
+/// 17px を等倍として倍率に読み替える。両方あれば `zoom` を採る
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+}
+
+/// 旧形式の fontSize が等倍だったときの px
+const LEGACY_BASE_FONT_SIZE: f64 = 17.0;
+
+impl DisplayProfile {
+    fn zoom(&self) -> Option<f64> {
+        self.zoom
+            .or_else(|| self.font_size.map(|px| px / LEGACY_BASE_FONT_SIZE))
+            .map(clamp_zoom)
+    }
 }
 
 fn default_version() -> u32 {
@@ -49,21 +71,17 @@ pub struct ProfileImportResult {
     pub error: Option<String>,
     /// 適用した内容の要約（ログ表示用）
     pub applied: Vec<String>,
-    /// フロントが localStorage に書いて表示側へ流す表示設定
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display: Option<serde_json::Value>,
 }
 
 impl ProfileImportResult {
     fn fail(msg: String) -> Self {
-        Self { success: false, error: Some(msg), applied: Vec::new(), display: None }
+        Self { success: false, error: Some(msg), applied: Vec::new() }
     }
 }
 
-/// 今の設定を配布用 JSON にして返す。表示設定はフロントから受け取って同梱する
+/// 今の設定を配布用 JSON にして返す
 #[tauri::command]
 pub async fn export_profile(
-    display: Option<serde_json::Value>,
     slack: State<'_, SlackClientState>,
     storage: State<'_, StorageState>,
 ) -> Result<String, String> {
@@ -85,7 +103,7 @@ pub async fn export_profile(
             })
             .collect(),
         layout_mode: Some(state.layout_mode),
-        display,
+        display: Some(DisplayProfile { zoom: Some(clamp_zoom(state.zoom)), font_size: None }),
     };
     serde_json::to_string_pretty(&profile).map_err(|e| format!("JSON変換エラー: {}", e))
 }
@@ -164,8 +182,12 @@ pub async fn import_profile(
         applied.push(format!("レイアウト {:?}", mode).to_lowercase());
     }
 
-    if profile.display.is_some() {
-        applied.push("表示設定".to_string());
+    // 文字の大きさ。ブラウザのズームと Slack 表示の両方に効く
+    if let Some(zoom) = profile.display.as_ref().and_then(|d| d.zoom()) {
+        if let Err(e) = display_window::apply_zoom(&app_handle, zoom) {
+            return Ok(ProfileImportResult::fail(e));
+        }
+        applied.push(format!("文字の大きさ {}%", (zoom * 100.0).round()));
     }
 
     // サインイン済みなら新しいチャンネル構成でポーリングを張り直す
@@ -178,5 +200,5 @@ pub async fn import_profile(
     }
 
     let _ = app_handle.emit("session-changed", ());
-    Ok(ProfileImportResult { success: true, error: None, applied, display: profile.display })
+    Ok(ProfileImportResult { success: true, error: None, applied })
 }

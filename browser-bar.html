@@ -15,6 +15,10 @@
       input.error { border-color: #dc2626; }
       button.layout { width: auto; padding: 0 8px; font-size: 11px; border: 1px solid #d1d5db; background: #fff; white-space: nowrap; }
       button.layout:hover { background: #e5e7eb; }
+      /* 文字の大きさ。A− / A+ の間に今の倍率を出し、倍率を押すと等倍に戻る */
+      .zoom { display: flex; align-items: center; height: 26px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; overflow: hidden; }
+      .zoom button { width: 26px; height: 100%; border-radius: 0; font-size: 12px; }
+      .zoom .level { min-width: 40px; height: 100%; padding: 0 2px; font-size: 11px; font-variant-numeric: tabular-nums; color: #374151; }
       /* ページ切り替え。バーは細い webview なので HTML のドロップダウンははみ出せず、
          ネイティブメニューが開く素の select を使う */
       .pages { display: flex; align-items: center; gap: 4px; height: 100%; }
@@ -35,6 +39,8 @@
         input.error { border-color: #f87171; }
         button.layout { background: #111827; border-color: #4b5563; }
         button.layout:hover { background: #374151; }
+        .zoom { background: #111827; border-color: #4b5563; }
+        .zoom .level { color: #d1d5db; }
         .pages .favicon.blank { background: #4b5563; }
         .pages select { background: #111827; border-color: #4b5563; color: #f3f4f6; }
         .pages select:focus { border-color: #60a5fa; }
@@ -55,6 +61,11 @@
       </div>
       <input id="url" type="text" spellcheck="false" placeholder="https://www.notion.so/..." />
       <div class="spacer" data-tauri-drag-region></div>
+      <div class="zoom" title="文字の大きさ（ブラウザと Slack 表示の両方に効く）">
+        <button id="zoom-out" title="文字を小さく（⌘−）">A−</button>
+        <button id="zoom-level" class="level" title="標準の大きさに戻す（⌘0）">100%</button>
+        <button id="zoom-in" title="文字を大きく（⌘+）">A+</button>
+      </div>
       <button id="import" class="layout" title="配布された設定 JSON を貼り付けて取り込む">インポート</button>
       <button id="export" class="layout" title="今の設定を JSON にして配る">エクスポート</button>
       <button id="layout" class="layout" title="レイアウト切替"></button>

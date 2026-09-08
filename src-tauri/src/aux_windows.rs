@@ -13,6 +13,9 @@ pub const PROFILE_LABEL: &str = "profile";
 
 const MENU_SETTINGS: &str = "open-settings";
 const MENU_LOG: &str = "open-log";
+const MENU_ZOOM_IN: &str = "zoom-in";
+const MENU_ZOOM_OUT: &str = "zoom-out";
+const MENU_ZOOM_RESET: &str = "zoom-reset";
 
 fn show_or_create(
     app: &AppHandle,
@@ -106,6 +109,21 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .paste()
         .select_all()
         .build()?;
+    // 文字の大きさ。ブラウザのズームと Slack 表示の文字サイズを一緒に動かす（display_window::step_zoom）
+    let zoom_in = MenuItemBuilder::with_id(MENU_ZOOM_IN, "文字を大きく")
+        .accelerator("CmdOrCtrl+=")
+        .build(app)?;
+    let zoom_out = MenuItemBuilder::with_id(MENU_ZOOM_OUT, "文字を小さく")
+        .accelerator("CmdOrCtrl+-")
+        .build(app)?;
+    let zoom_reset = MenuItemBuilder::with_id(MENU_ZOOM_RESET, "文字を標準の大きさに")
+        .accelerator("CmdOrCtrl+0")
+        .build(app)?;
+    let view_menu = SubmenuBuilder::new(app, "表示")
+        .item(&zoom_in)
+        .item(&zoom_out)
+        .item(&zoom_reset)
+        .build()?;
     let window_menu = SubmenuBuilder::new(app, "ウィンドウ")
         .item(&log)
         .separator()
@@ -113,16 +131,23 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .item(&PredefinedMenuItem::close_window(app, Some("閉じる"))?)
         .build()?;
 
-    Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])
+    Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
 }
 
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     let result = match id {
         MENU_SETTINGS => open_settings(app),
         MENU_LOG => open_log(app),
+        MENU_ZOOM_IN => step_zoom(app, "in"),
+        MENU_ZOOM_OUT => step_zoom(app, "out"),
+        MENU_ZOOM_RESET => step_zoom(app, "reset"),
         _ => Ok(()),
     };
     if let Err(e) = result {
         log::warn!("メニュー操作に失敗 ({}): {}", id, e);
     }
+}
+
+fn step_zoom(app: &AppHandle, direction: &str) -> Result<(), String> {
+    crate::display_window::step_zoom(direction.to_string(), app.clone()).map(|_| ())
 }

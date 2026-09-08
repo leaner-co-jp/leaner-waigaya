@@ -68,8 +68,6 @@ export interface ProfileImportResult {
   error?: string;
   /** 適用した内容の要約（ログ表示用） */
   applied: string[];
-  /** フロントが localStorage に書いて表示側へ流す表示設定 */
-  display?: Record<string, unknown> | null;
 }
 
 export interface SlackConnectionResult {
@@ -200,10 +198,6 @@ export interface TauriAPI {
   // ローカルデータ管理
   setLocalUsersData: () => Promise<{ success: boolean; data?: any; error?: string }>;
   setLocalEmojisData: () => Promise<{ success: boolean; data?: any; error?: string }>;
-
-  // 表示設定
-  displaySettingsUpdate: (settings: any) => void;
-  onDisplaySettingsUpdate: (callback: () => void) => () => void;
 }
 
 /** ブラウザの上に浮かせる Slack 表示パネルの位置とサイズ（ウィンドウ内の論理px） */
@@ -227,6 +221,7 @@ export interface DisplayLayout {
   panel: PanelRect;
   layoutMode: LayoutMode;
   splitRatio: number;   // 左ペインの幅の割合（0.1〜0.9）
+  zoom: number;         // 文字の大きさの倍率（1.0 が等倍）。ブラウザのズームと Slack 表示に共通
 }
 
 /** ドラッグ開始情報（Rust → drag-surface） */

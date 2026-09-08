@@ -54,6 +54,9 @@ pub fn run() {
             // Display window commands
             display_window::get_display_layout,
             display_window::set_layout_mode,
+            display_window::get_zoom,
+            display_window::set_zoom,
+            display_window::step_zoom,
             display_window::get_browser_url,
             display_window::set_browser_url,
             display_window::get_browser_tabs,

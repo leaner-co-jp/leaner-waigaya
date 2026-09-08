@@ -26,7 +26,9 @@ use tauri::{
     WebviewBuilder, WebviewUrl, Window, WindowEvent,
 };
 
-use crate::storage::{BrowserPage, LayoutMode, PanelRect, StorageState, WindowState};
+use crate::storage::{
+    clamp_zoom, BrowserPage, LayoutMode, PanelRect, StorageState, WindowState, ZOOM_STEP,
+};
 
 pub const WINDOW_LABEL: &str = "display";
 pub const BROWSER_LABEL: &str = "browser-view";
@@ -50,6 +52,8 @@ pub struct DisplayLayout {
     mode: Mutex<LayoutMode>,
     panel: Mutex<PanelRect>,
     split_ratio: Mutex<f64>,
+    /// 文字の大きさの倍率。ブラウザ webview の set_zoom と Slack 表示の文字サイズに同じ値を使う
+    zoom: Mutex<f64>,
     dragging: AtomicBool,
     /// タブ切り替えなどで遷移を頼んでから読み込みが始まるまで true。
     /// この間は webview.url() がまだ前のタブの URL を返すので、それを新しいタブに書き込まない
@@ -78,6 +82,7 @@ impl DisplayLayout {
             mode: Mutex::new(state.layout_mode),
             panel: Mutex::new(state.panel),
             split_ratio: Mutex::new(state.split_ratio),
+            zoom: Mutex::new(clamp_zoom(state.zoom)),
             dragging: AtomicBool::new(false),
             navigating: AtomicBool::new(false),
             loading: AtomicBool::new(false),
@@ -147,6 +152,12 @@ impl DisplayLayout {
     pub fn set_split_ratio(&self, ratio: f64) {
         *self.split_ratio.lock().unwrap() = ratio.clamp(0.1, 0.9);
     }
+    pub fn zoom(&self) -> f64 {
+        *self.zoom.lock().unwrap()
+    }
+    pub fn set_zoom(&self, zoom: f64) {
+        *self.zoom.lock().unwrap() = clamp_zoom(zoom);
+    }
     fn is_dragging(&self) -> bool {
         self.dragging.load(Ordering::SeqCst)
     }
@@ -158,6 +169,7 @@ impl DisplayLayout {
         state.layout_mode = self.mode();
         state.panel = self.panel();
         state.split_ratio = self.split_ratio();
+        state.zoom = self.zoom();
         let tabs = self.tabs();
         state.pages = tabs.pages;
         state.active_page = tabs.active;
@@ -270,12 +282,14 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
     // get_browser_url を呼んで追いかける。
     let bar_handle = app.handle().clone();
     let title_handle = app.handle().clone();
-    window.add_child(
+    let browser = window.add_child(
         WebviewBuilder::new(BROWSER_LABEL, WebviewUrl::External(browser_url))
-            .on_page_load(move |_webview, payload| {
+            .on_page_load(move |webview, payload| {
                 // 読み込みが始まれば webview.url() は新しいページを返すようになる
                 let layout = bar_handle.state::<DisplayLayout>();
                 layout.navigating.store(false, Ordering::SeqCst);
+                // ズームはページをまたいで残るはずだが、念のため読み込みのたびに当て直す
+                let _ = webview.set_zoom(layout.zoom());
                 if payload.event() == PageLoadEvent::Finished {
                     layout.loading.store(false, Ordering::SeqCst);
                     let _ = bar_handle.emit("browser-url-changed", payload.url().to_string());
@@ -292,6 +306,9 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         zero,
         unit,
     )?;
+    if let Err(e) = browser.set_zoom(app.state::<DisplayLayout>().zoom()) {
+        log::warn!("ブラウザのズーム適用に失敗: {}", e);
+    }
     window.add_child(
         WebviewBuilder::new(BROWSER_BAR_LABEL, WebviewUrl::App("browser-bar.html".into())),
         zero,
@@ -314,13 +331,14 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
     apply_layout(&window, &app.state::<DisplayLayout>());
     watch_resize(app.handle().clone(), window);
     log::info!(
-        "表示ウィンドウを生成: {}x{} mode={:?} URL={} パネル={:?} 比率={}",
+        "表示ウィンドウを生成: {}x{} mode={:?} URL={} パネル={:?} 比率={} 倍率={}",
         state.width,
         state.height,
         state.layout_mode,
         state.browser_url,
         state.panel,
-        state.split_ratio
+        state.split_ratio,
+        state.zoom
     );
     Ok(())
 }
@@ -401,6 +419,47 @@ pub fn get_display_layout(
 #[tauri::command]
 pub fn set_layout_mode(mode: LayoutMode, app: AppHandle) -> Result<(), String> {
     apply_layout_mode(&app, mode)
+}
+
+/// 文字の大きさの倍率を変えて保存し、ブラウザ webview のズームに当て、
+/// `zoom-changed`（f64 payload）で各 webview に知らせる。Slack 表示側はこれを受けて文字サイズを変える
+pub fn apply_zoom(app: &AppHandle, zoom: f64) -> Result<f64, String> {
+    let layout = app.state::<DisplayLayout>();
+    layout.set_zoom(zoom);
+    let zoom = layout.zoom();
+    if let Some(webview) = app.get_webview(BROWSER_LABEL) {
+        webview
+            .set_zoom(zoom)
+            .map_err(|e| format!("ブラウザのズーム変更に失敗: {}", e))?;
+    }
+    save_layout(&app.state::<StorageState>(), &layout)?;
+    let _ = app.emit("zoom-changed", zoom);
+    Ok(zoom)
+}
+
+/// 今の倍率
+#[tauri::command]
+pub fn get_zoom(layout: State<'_, DisplayLayout>) -> f64 {
+    layout.zoom()
+}
+
+/// 倍率を指定値にする（範囲外は収める）。戻り値は実際に適用した倍率
+#[tauri::command]
+pub fn set_zoom(zoom: f64, app: AppHandle) -> Result<f64, String> {
+    apply_zoom(&app, zoom)
+}
+
+/// 倍率を1段（ZOOM_STEP）動かす。`direction` は "in" / "out" / "reset"
+#[tauri::command]
+pub fn step_zoom(direction: String, app: AppHandle) -> Result<f64, String> {
+    let current = app.state::<DisplayLayout>().zoom();
+    let next = match direction.as_str() {
+        "in" => current + ZOOM_STEP,
+        "out" => current - ZOOM_STEP,
+        "reset" => 1.0,
+        other => return Err(format!("不明なズーム操作: {}", other)),
+    };
+    apply_zoom(&app, next)
 }
 
 /// ブラウザ webview が今表示しているURL。アドレスバーが1秒ごとに呼ぶので、

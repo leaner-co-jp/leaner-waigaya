@@ -44,13 +44,14 @@ Slack の特定のチャンネルの会話をデスクトップに透過表示�
     { "title": "Notion", "url": "https://www.notion.so/leaner/xxxx" }
   ],
   "layoutMode": "split",
-  "display": { "fontSize": 17 }
+  "display": { "zoom": 1.2 }
 }
 ```
 
 - `channels` はチャンネル ID（Slack でチャンネル名 → 「チャンネル詳細」の最下部）。名前ではなく ID を書く
 - `pages` はアドレスバーのページ一覧（セレクトボックス）になる。インポートすると今の一覧を丸ごと置き換えて先頭を開く。`title` は省略でき、空ならページのタイトルで表示する
 - `layoutMode`（`float` / `split`）と `display` は省略可。省略した項目は変えない
+- `display.zoom` は文字の大きさの倍率（0.7〜2.0、1.0 が等倍）。ブラウザのページと Slack 表示の両方に効く。アドレスバーの「A− / A+」やメニュー「表示」（⌘+ / ⌘− / ⌘0）で変えたものと同じ値。旧形式の `"fontSize": 17`（px）も読め、17px を等倍として倍率に直す
 - 自分の設定を元に作るなら、同じセクションの「エクスポート」で今の値を JSON として取り出せる。トークンや窓の位置は含まれない
 - JSON に含めた Client ID の Slack アプリには、上の Redirect URLs が登録されている必要がある
 

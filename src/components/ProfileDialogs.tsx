@@ -1,8 +1,5 @@
 import React, { useState } from "react"
 import { tauriAPI } from "../lib/tauri-api"
-import { getDisplaySettings } from "../lib/display-settings"
-
-const DISPLAY_SETTINGS_KEY = "waigayaDisplaySettings"
 
 /**
  * 設定のインポート / エクスポートのダイアログ。
@@ -50,12 +47,6 @@ export const ImportDialog: React.FC<{
         setNotice(`❌ ${result.error ?? "不明なエラー"}`)
         onError(`インポート失敗: ${result.error ?? "不明なエラー"}`)
         return
-      }
-      // 表示設定は Rust を素通りしてくるので、ここで localStorage に書いて表示側に流す
-      if (result.display) {
-        const merged = { ...getDisplaySettings(), ...result.display }
-        localStorage.setItem(DISPLAY_SETTINGS_KEY, JSON.stringify(merged))
-        tauriAPI.displaySettingsUpdate(merged)
       }
       onImported(result.applied)
       onClose()
@@ -106,7 +97,7 @@ export const ExportDialog: React.FC<{ onClose: () => void; onError: (message: st
   // 開いたときに今の設定を取り出す
   React.useEffect(() => {
     tauriAPI
-      .exportProfile(getDisplaySettings() as unknown as Record<string, unknown>)
+      .exportProfile()
       .then(setJson)
       .catch((error) => {
         setNotice(`❌ エクスポートに失敗: ${error}`)

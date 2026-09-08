@@ -86,6 +86,25 @@ pub struct WindowState {
     /// 左ペイン（ブラウザ）が占める幅の割合（split のとき、0.1〜0.9）
     #[serde(default = "default_split_ratio")]
     pub split_ratio: f64,
+    /// 文字の大きさの倍率（ZOOM_MIN〜ZOOM_MAX、既定 1.0）。
+    /// ブラウザ webview のズームと Slack 表示パネルの文字サイズを同じ値で動かす
+    #[serde(default = "default_zoom")]
+    pub zoom: f64,
+}
+
+/// 倍率の下限・上限・刻み。ボタン1回で ZOOM_STEP だけ動く
+pub const ZOOM_MIN: f64 = 0.7;
+pub const ZOOM_MAX: f64 = 2.0;
+pub const ZOOM_STEP: f64 = 0.1;
+
+fn default_zoom() -> f64 {
+    1.0
+}
+
+/// 倍率を範囲に収め、浮動小数の誤差を落とす（0.1 刻みで 0.30000000000000004 のような値にならないように）
+pub fn clamp_zoom(zoom: f64) -> f64 {
+    let z = if zoom.is_finite() { zoom } else { 1.0 };
+    (z.clamp(ZOOM_MIN, ZOOM_MAX) * 100.0).round() / 100.0
 }
 
 impl WindowState {
@@ -117,6 +136,7 @@ impl Default for WindowState {
             panel: PanelRect::default(),
             layout_mode: LayoutMode::default(),
             split_ratio: default_split_ratio(),
+            zoom: default_zoom(),
         }
     }
 }

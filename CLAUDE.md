@@ -24,7 +24,7 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 ### 設定 JSON（プロファイル）
 
-`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`ProfileDialogs.tsx` の `ImportDialog` が書いて `display-settings-update` を飛ばす。インポートとエクスポートの入口はアドレスバー（`browser-bar`）右端のボタンで、どちらも `open_profile_window(dialog)` で専用の小ウィンドウ（`profile.html` → `ProfileApp.tsx`、ラベル `profile`）を開いてダイアログを出す（新規は `profile.html#import` / `#export` のハッシュ、既に開いていれば `profile-open-dialog` イベントで切り替え）。設定ウィンドウの中には置かない。ダイアログの「閉じる」とインポート成功はウィンドウを閉じる。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
+`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定は文字の大きさの倍率 `display.zoom` だけで、`window-state.json` の `zoom` に入る（`display_window::apply_zoom`）。旧形式の `display.fontSize`（px）は 17px を等倍として倍率に読み替える。インポートとエクスポートの入口はアドレスバー（`browser-bar`）右端のボタンで、どちらも `open_profile_window(dialog)` で専用の小ウィンドウ（`profile.html` → `ProfileApp.tsx`、ラベル `profile`）を開いてダイアログを出す（新規は `profile.html#import` / `#export` のハッシュ、既に開いていれば `profile-open-dialog` イベントで切り替え）。設定ウィンドウの中には置かない。ダイアログの「閉じる」とインポート成功はウィンドウを閉じる。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
 
 Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続はユーザートークンでのポーリングだけ。
 
@@ -34,7 +34,7 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 
 常駐するのは display ウィンドウだけ。`tauri.conf.json` の `windows` は空で、コントロールウィンドウは撤去済み（v1.6 で分解）。以前 control が背負っていた仕事は3つに分かれた。**起動時の自動接続**（設定読込 → 接続テスト → 接続 → キャッシュ読込 → ユーザー取得 → 絵文字の鮮度確認）は `startup.rs` が Rust 側で走らせる。**メッセージの中継**（`TextQueue`）は display-view が直接持つ。**ログの保持**は `app_log.rs` のリングバッファ（300件）に移った。display ウィンドウを閉じるとアプリごと終了する（`CloseRequested` → `exit`）。
 
-- **settingsウィンドウ** (`settings.html` → `src/settings-renderer.ts` → `SettingsApp.tsx`): Slack接続管理、チャンネル選択、絵文字管理。表示設定の UI は無い（フォントサイズは設定 JSON で配る）。`aux_windows.rs` の `open_settings_window` で開く普通の `WebviewWindow`（1つだけ。既にあれば前に出す）。開き口は表示パネル見出しの歯車とメニュー「設定...」（Cmd+,）。接続の生死は `get_session_status` で取り、`session-changed` / `slack-connected` / `slack-disconnected` / `slack-error` を合図に取り直す
+- **settingsウィンドウ** (`settings.html` → `src/settings-renderer.ts` → `SettingsApp.tsx`): Slack接続管理、チャンネル選択、絵文字管理。表示設定の UI は無い（文字の大きさはアドレスバーの A− / A+ とメニュー「表示」で変える。下記）。`aux_windows.rs` の `open_settings_window` で開く普通の `WebviewWindow`（1つだけ。既にあれば前に出す）。開き口は表示パネル見出しの歯車とメニュー「設定...」（Cmd+,）。接続の生死は `get_session_status` で取り、`session-changed` / `slack-connected` / `slack-disconnected` / `slack-error` を合図に取り直す
 - **logウィンドウ** (`log.html` → `src/log-renderer.ts` → `LogApp.tsx`): メニュー「ウィンドウ > ログを表示」（Cmd+Shift+L）か設定画面の「ログを表示」で開く。開いたときに `get_logs` で履歴を取り、以降は `log-appended` で追いかける
 - **アプリメニュー**は `aux_windows::build_menu`。自前メニューにすると既定の「終了」と編集メニューが消えるので `PredefinedMenuItem` で入れ直している（編集メニューが無いと設定画面で Cmd+C / Cmd+V が効かない）
 - **displayウィンドウ**: `tauri.conf.json` には書かず、`src-tauri/src/display_window.rs` が起動時に `Window` を作って4つの子 webview を載せる（Tauri の `unstable` feature が必要。設定ファイル由来の `WebviewWindow` には子を追加できない）。枠なし。ウィンドウ本体は不透明で、透過は上に重ねる子 webview（display-view / drag-surface）だけ。ブラウザを組み込んでからは普通のウィンドウとして重なるので最前面固定はしていない。レイアウトは2種類あり、アドレスバーのボタンで切り替える（`set_layout_mode` → `layout-changed` イベント）。**float**: ブラウザを全面に敷いて Slack 表示パネルを浮かせる。**split**: 左にブラウザ、右に Slack 表示を並べる
@@ -47,7 +47,7 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 ### フロントエンド → バックエンド通信
 
 - **Tauriコマンド（invoke）**: フロントエンドからRustの関数を呼び出す（`slack_connect`, `save_settings`等）
-- **Tauriイベント（emit/listen）**: ウィンドウ間通信とRust→フロントエンドの通知（`display-slack-message`, `display-settings-update`等）
+- **Tauriイベント（emit/listen）**: ウィンドウ間通信とRust→フロントエンドの通知（`add-to-text-queue`, `zoom-changed`等）
 - フロントエンドのIPC呼び出しは `src/lib/tauri-api.ts` に集約（`tauriAPI` を直接 import して使う）
 
 ### バックエンド（Rust: src-tauri/src/）
@@ -70,7 +70,6 @@ Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続
 - `src/lib/emoji-converter.ts`: Slack絵文字（`:name:`）→ Unicode/HTMLイメージ変換
 - `src/components/`: UI コンポーネント群（ChannelManager, DisplayWindow, SlackConnection, EmojiManager（カスタム絵文字管理）, UserManager（ユーザー情報キャッシュ）等）
 - `src/hooks/useAutoUpdate.ts`: 自動更新の実行と進捗状態
-- `src/lib/display-settings.ts`: 表示設定（フォントサイズ）の読み出しと既定値。手で変える UI は無く、設定 JSON のインポートでだけ変わる
 - `src/components/LogViewer.tsx`: ログウィンドウの一覧表示（`AppLogEntry` を受ける）
 
 ### メッセージ表示フロー
@@ -94,7 +93,7 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → `add-to-text-
 - **データ保存先**: 設定・ユーザー・絵文字データは `~/Library/Application Support/jp.co.leaner.waigaya/` に保存（`slack-config.json`, `users.json`, `emojis.json`, `window-state.json`）。displayウィンドウの幅・高さは `display_window.rs` の `watch_resize` が `Resized` イベントを500msデバウンスして保存し、起動時に復元する。保存時は既存の `window-state.json` を読んでから幅・高さだけ差し替える（URL と比率を消さないため）
 - **ユーザーキャッシュは4フィールドだけ**: `users.json` と Rust 側の `user_cache` は `CachedUser`（name / real_name / display_name / image）に絞って持つ。users.list の生データは1人2KB近くあり、983人で1.9MB → 絞ると約220KBになる。`CachedUser::from_json` は Slack の user オブジェクトも旧形式の users.json も読めるので、古いファイルが残っていてもそのまま起動できる。`set_local_users_data` は件数だけ返す（以前は JSON 丸ごと IPC に載せていた）
 - **画像はサムネイルを先頭に置かない**: Slack のサムネイル（`thumb_480` 等）はファイル共有イベントの後に非同期で生成されるため、イベント到着時点では取得できないことがある。取得順は `url_private_download → url_private → thumb_480 → thumb_360` で、失敗したら次の候補に落ちる。`TextQueue.attachImages` は画像本体をキューに残さず Display へ転送するだけ
-- **表示設定は DisplayWindow 親で1回だけ読む**: `display-settings-update` イベントで再読込して props で配る。`MessageItem` ごとに setInterval で localStorage を読み直す構成には戻さない
+- **文字の大きさは倍率1つで Notion と Slack 表示を一緒に動かす**: `window-state.json` の `zoom`（0.7〜2.0、`storage::clamp_zoom`）を Rust の `DisplayLayout` が持ち、`apply_zoom` がブラウザ webview の `set_zoom` に当てて保存し `zoom-changed`（f64）を emit する。入口はアドレスバーの A− / 倍率 / A+（`step_zoom` の in / out / reset）、メニュー「表示」（Cmd+= / Cmd+- / Cmd+0）、設定 JSON の `display.zoom`。Slack 表示側は `DisplayWindow` がメッセージ一覧の root に `17px × zoom` の font-size を置き、`MessageItem` の名前・アイコン・リアクション・余白は em で決めているので一緒に伸び縮みする。見出しとリサイズの角は倍率に追従させない。display-view 自体を `set_zoom` しないのは、透過パネルの枠まで太ってレイアウトが崩れるため。localStorage の表示設定（`waigayaDisplaySettings` / `display-settings-update`）は撤去済みで、`MessageItem` ごとに設定を読み直す構成にも戻さない
 - **設定ファイルの書き込みはアトミック**: `storage.rs` の `write_atomic` が一時ファイル → rename で差し替える。`fs::write` 直書きだと書き込み途中の強制終了でトークン入りの `slack-config.json` が壊れる
 - **Viteマルチエントリ**: `display.html` / `settings.html` / `log.html` / `browser-bar.html` / `drag-surface.html` が別エントリ。`vite.config.ts` の `rollupOptions.input` で管理
 - **`_queueAction` フラグ**: `SlackMessage._queueAction` はフロントエンド内部用（TextQueueへの追加指示）。Slack API由来ではない

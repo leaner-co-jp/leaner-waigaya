@@ -14,42 +14,18 @@ export interface QueueItem {
   slackTs?: string;
 }
 
-export interface DisplaySettings {
-  fontSize: number;
-  bgColor: string;
-  bgAlpha: number;
-  fontColor: string;
-}
-
 export class TextQueue {
   private queue: QueueItem[] = [];
   private currentIndex: number = -1;
   private currentTimer: ReturnType<typeof setTimeout> | null = null;
   private isPlaying: boolean = false;
   private maxQueueSize: number = 50; // TypeScript版で追加：キューサイズ制限
-
-  // 表示設定
-  private displaySettings: DisplaySettings = {
-    fontSize: 20,
-    bgColor: "#000000", 
-    bgAlpha: 0.5,
-    fontColor: "#ffffff"
-  };
-
-  private readonly DEFAULT_SETTINGS: DisplaySettings = {
-    fontSize: 20,
-    bgColor: "#000000",
-    bgAlpha: 0.5, 
-    fontColor: "#ffffff"
-  };
-
   // コールバック関数
   private onMessageSend: ((message: SlackMessage) => void) | null = null;
   private onImagesUpdated: ((update: DisplayMessageImagesUpdate) => void) | null = null;
   private onUIUpdate: ((queue: QueueItem[], currentIndex: number, isPlaying: boolean) => void) | null = null;
 
   constructor() {
-    this.loadDisplaySettings();
     this.updateUI();
   }
 
@@ -82,42 +58,6 @@ export class TextQueue {
   setUIUpdateCallback(callback: (queue: QueueItem[], currentIndex: number, isPlaying: boolean) => void): void {
     this.onUIUpdate = callback;
   }
-
-  // 表示設定の読み込み（localStorage）
-  private loadDisplaySettings(): void {
-    try {
-      const saved = localStorage.getItem('waigayaDisplaySettings');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        this.displaySettings = { ...this.DEFAULT_SETTINGS, ...parsed };
-        console.log('📁 表示設定を読み込みました:', this.displaySettings);
-      } else {
-        console.log('📁 デフォルト表示設定を使用');
-      }
-    } catch (error) {
-      console.error('❌ 表示設定読み込みエラー:', error);
-      this.displaySettings = { ...this.DEFAULT_SETTINGS };
-    }
-  }
-
-  // 表示設定の保存（localStorage）
-  private saveDisplaySettings(): void {
-    try {
-      localStorage.setItem('waigayaDisplaySettings', JSON.stringify(this.displaySettings));
-      console.log('💾 表示設定を保存しました:', this.displaySettings);
-    } catch (error) {
-      console.error('❌ 表示設定保存エラー:', error);
-    }
-  }
-
-  // 表示設定をデフォルトに戻す
-  resetDisplaySettings(): void {
-    this.displaySettings = { ...this.DEFAULT_SETTINGS };
-    this.saveDisplaySettings();
-    this.updateUI();
-    console.log('🔄 表示設定をリセットしました');
-  }
-
   // Slackメッセージをキューに追加（現行実装と同じ）
   addSlackMessage(messageData: SlackMessage): void {
     const hasText = messageData.text && messageData.text.trim();
@@ -347,19 +287,6 @@ export class TextQueue {
     this.updateUI();
     console.log('🗑️ キューをクリア');
   }
-
-  // 設定取得・更新
-  getDisplaySettings(): DisplaySettings {
-    return { ...this.displaySettings };
-  }
-
-  updateDisplaySettings(settings: Partial<DisplaySettings>): void {
-    this.displaySettings = { ...this.displaySettings, ...settings };
-    this.saveDisplaySettings();
-    this.updateUI();
-    console.log('🎨 表示設定を更新:', settings);
-  }
-
   // 状態取得
   getStatus(): { 
     queueLength: number; 

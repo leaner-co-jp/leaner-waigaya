@@ -43,8 +43,7 @@ export const tauriAPI = {
 
   // 配布用の設定 JSON（プロファイル）
   /** 今の設定を JSON 文字列で返す。表示設定は localStorage 側にあるので呼び出し側が渡す */
-  exportProfile: (display: Record<string, unknown> | null): Promise<string> =>
-    invoke('export_profile', { display }),
+  exportProfile: (): Promise<string> => invoke('export_profile'),
   /** 貼り付けられた JSON を検証して反映する。戻り値の display はフロントが localStorage に書く */
   importProfile: (json: string): Promise<ProfileImportResult> =>
     invoke('import_profile', { json }),
@@ -158,6 +157,18 @@ export const tauriAPI = {
   // 表示ウィンドウ（ブラウザ・レイアウト）
   getDisplayLayout: (): Promise<DisplayLayout> =>
     invoke('get_display_layout'),
+  // 文字の大きさの倍率。Rust が保存してブラウザのズームに当て、zoom-changed で各 webview に配る
+  getZoom: (): Promise<number> => invoke('get_zoom'),
+  stepZoom: (direction: 'in' | 'out' | 'reset'): Promise<number> =>
+    invoke('step_zoom', { direction }),
+  onZoomChanged: (callback: (zoom: number) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<number>('zoom-changed', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
   setLayoutMode: (mode: LayoutMode): Promise<void> =>
     invoke('set_layout_mode', { mode }),
   onLayoutChanged: (callback: (mode: LayoutMode) => void): (() => void) => {
@@ -219,19 +230,6 @@ export const tauriAPI = {
     let cancelled = false;
     listen<DragStart>('drag-start', (event) => {
       callback(event.payload);
-    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
-    return () => { cancelled = true; if (unlisten) unlisten(); };
-  },
-
-  // 表示設定
-  displaySettingsUpdate: (_settings: any): void => {
-    emit('display-settings-update', {});
-  },
-  onDisplaySettingsUpdate: (callback: () => void): (() => void) => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    listen('display-settings-update', () => {
-      callback();
     }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
     return () => { cancelled = true; if (unlisten) unlisten(); };
   },

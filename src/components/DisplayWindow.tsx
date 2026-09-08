@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { SlackMessage, ReactionData, SlackReactionEvent, DisplayMessageImagesUpdate, LayoutMode, SessionStatus } from "../lib/types"
 import { tauriAPI } from "../lib/tauri-api"
-import { getDisplaySettings, DisplaySettings } from "../lib/display-settings"
 import { emojiConverter } from "../lib/emoji-converter"
 import { textQueue } from "../lib/TextQueue"
 import { useAutoUpdate } from "../hooks/useAutoUpdate"
@@ -31,6 +30,9 @@ const THEME_DARK = { textColor: "#ffffff", backgroundColor: "#000000" }
 const THEME_LIGHT = { textColor: "#111827", backgroundColor: "#ffffff" }
 // メッセージ背景の不透明度。以前は設定で変えられたが、既定値に固定した
 const MESSAGE_BG_ALPHA = 0.5
+// 等倍（zoom 1.0）のときの本文の文字サイズ（px）。メッセージ内の名前・アイコン・リアクションは
+// これに対する em で決めているので、倍率1つで全部が一緒に伸び縮みする
+const BASE_FONT_SIZE = 17
 
 export const DisplayWindow: React.FC = () => {
   const [messages, setMessages] = useState<DisplayMessage[]>([])
@@ -38,9 +40,9 @@ export const DisplayWindow: React.FC = () => {
   const [appVersion, setAppVersion] = useState("")
   // float のときだけ見出しでパネルを動かし、右下の角でリサイズできる
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("float")
-  // 表示設定は親で1回だけ持つ。以前は MessageItem ごとに1秒間隔で localStorage を
-  // 読み直していたので、20件表示で毎秒20回の JSON.parse と再描画が走っていた。
-  const [displaySettings, setDisplaySettings] = useState<DisplaySettings>(getDisplaySettings())
+  // 文字の大きさの倍率。Rust が持ち、ブラウザのズームと同じ値が zoom-changed で届く。
+  // 見出しやリサイズの角は倍率に追従させず、メッセージ一覧だけを大きくする
+  const [zoom, setZoom] = useState(1)
   // 接続状態。見出しの丸の色と、未設定のときの案内に使う
   const [session, setSession] = useState<SessionStatus | null>(null)
   const dark = usePrefersDark()
@@ -51,8 +53,15 @@ export const DisplayWindow: React.FC = () => {
     tauriAPI.getCurrentChannelName().then(setChannelName)
     // ヘッダーに出すアプリのバージョン
     tauriAPI.getAppVersion().then(setAppVersion).catch(() => {})
-    tauriAPI.getDisplayLayout().then((l) => setLayoutMode(l.layoutMode)).catch(() => {})
+    tauriAPI
+      .getDisplayLayout()
+      .then((l) => {
+        setLayoutMode(l.layoutMode)
+        setZoom(l.zoom)
+      })
+      .catch(() => {})
     const cleanupLayoutListener = tauriAPI.onLayoutChanged(setLayoutMode)
+    const cleanupZoomListener = tauriAPI.onZoomChanged(setZoom)
 
     const handleMessage = (message: SlackMessage) => {
       const displayMessage: DisplayMessage = {
@@ -155,12 +164,6 @@ export const DisplayWindow: React.FC = () => {
       }
     }).catch(() => {})
 
-    const cleanupSettingsListener = tauriAPI.onDisplaySettingsUpdate(
-      () => {
-        setDisplaySettings(getDisplaySettings())
-      },
-    )
-
     const cleanupChannelListener = tauriAPI.onChannelUpdated(
       (name) => {
         setChannelName(name)
@@ -174,9 +177,9 @@ export const DisplayWindow: React.FC = () => {
       textQueue.clear()
       cleanupReactionListener()
       cleanupEmojiListener()
-      cleanupSettingsListener()
       cleanupChannelListener()
       cleanupLayoutListener()
+      cleanupZoomListener()
     }
   }, [])
 
@@ -266,10 +269,10 @@ export const DisplayWindow: React.FC = () => {
           }}
         />
       )}
-      <div className="flex flex-col overflow-hidden">
+      <div className="flex flex-col overflow-hidden" style={{ fontSize: `${BASE_FONT_SIZE * zoom}px` }}>
         <AnimatePresence>
           {messages.map((message) => (
-            <MessageItem key={message.id} message={message} displaySettings={displaySettings} dark={dark} />
+            <MessageItem key={message.id} message={message} dark={dark} />
           ))}
         </AnimatePresence>
       </div>
@@ -310,11 +313,11 @@ const SetupGuide: React.FC<{ session: SessionStatus; dark: boolean }> = ({ sessi
 
 interface MessageItemProps {
   message: DisplayMessage
-  displaySettings: DisplaySettings
   dark: boolean
 }
 
-const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings, dark }) => {
+// 1件のメッセージ。文字・アイコン・余白は親の font-size に対する em で決める（倍率で一緒に動くように）
+const MessageItem: React.FC<MessageItemProps> = ({ message, dark }) => {
   const { textColor, backgroundColor } = dark ? THEME_DARK : THEME_LIGHT
   const bgColorWithAlpha = hexToRgba(backgroundColor, MESSAGE_BG_ALPHA)
 
@@ -345,37 +348,34 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings, dar
         color: textColor,
         overflowWrap: "break-word",
       }}
-      className="px-2 py-2 h-max"
+      className="px-[0.5em] py-[0.5em] h-max"
     >
       {message.replyToUser && message.replyToText && (
-        <div className="mb-1 pl-2 " style={{ opacity: 0.7 }}>
+        <div className="mb-[0.25em] pl-[0.5em]" style={{ opacity: 0.7 }}>
           <div
-            className="text-xs truncate"
+            className="text-[0.7em] truncate"
             style={{ color: textColor, maxWidth: "100%" }}
           >
-            <span className="text-xs">↩</span>「<span dangerouslySetInnerHTML={{ __html: replyHtml }} />」
+            <span>↩</span>「<span dangerouslySetInnerHTML={{ __html: replyHtml }} />」
           </div>
         </div>
       )}
-      <div className="flex gap-2">
+      <div className="flex gap-[0.5em]">
         <img
           src={message.userIcon}
-          className="w-9 h-9 rounded-lg shrink-0"
+          className="w-[2.1em] h-[2.1em] rounded-lg shrink-0"
           alt={message.user}
         />
         <div className="flex flex-col">
           <div
-            className="text-[15px] font-bold leading-snug"
+            className="text-[0.88em] font-bold leading-snug"
             style={{ color: textColor }}
           >
             {message.user}
           </div>
           {hasText && (
             <div
-              style={{
-                fontSize: `${displaySettings.fontSize}px`,
-                color: textColor,
-              }}
+              style={{ color: textColor }}
               className="font-normal leading-snug tracking-tight"
               dangerouslySetInnerHTML={{ __html: textHtml }}
             />
@@ -398,7 +398,7 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings, dar
               {message.reactions.map((r) => (
                 <span
                   key={r.name}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs"
+                  className="inline-flex items-center gap-0.5 px-[0.4em] py-[0.15em] rounded-full text-[0.7em]"
                   style={{
                     backgroundColor: dark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.08)",
                     color: textColor,
@@ -410,7 +410,7 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings, dar
                     }}
                   />
                   {r.count >= 2 && (
-                    <span className="ml-0.5 text-[11px]">{r.count}</span>
+                    <span className="ml-0.5 text-[0.9em]">{r.count}</span>
                   )}
                 </span>
               ))}
