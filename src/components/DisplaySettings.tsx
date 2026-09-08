@@ -1,22 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { tauriAPI } from '../lib/tauri-api';
 
-// 文字色・背景色は設定に持たない。OS の外観（ダーク / ライト）から DisplayWindow が決める
+// 文字色・背景色・透明度は設定に持たない。色は OS の外観（ダーク / ライト）から DisplayWindow が決める
 export interface DisplaySettings {
   fontSize: number;        // フォントサイズ
-  opacity: number;         // 背景の不透明度（範囲0.0-1.0）
 }
 
 const DEFAULT_SETTINGS: DisplaySettings = {
   fontSize: 17,
-  opacity: 0.5,
 };
 
-// 保存 JSON には昔の textColor / backgroundColor が残っていることがあるので、知っているキーだけ拾う
+// 保存 JSON には昔の textColor / backgroundColor / opacity が残っていることがあるので、知っているキーだけ拾う
 function pickKnown(parsed: Partial<Record<keyof DisplaySettings, unknown>>): DisplaySettings {
   const out: DisplaySettings = { ...DEFAULT_SETTINGS };
   if (typeof parsed.fontSize === 'number') out.fontSize = parsed.fontSize;
-  if (typeof parsed.opacity === 'number') out.opacity = parsed.opacity;
   return out;
 }
 
@@ -103,26 +100,6 @@ export const DisplaySettingsComponent: React.FC<DisplaySettingsProps> = ({
             </div>
           </div>
 
-          {/* 透明度 */}
-          <div>
-            <label className="block mb-1 font-semibold">
-              透明度: {Math.round(settings.opacity * 100)}%
-            </label>
-            <input
-              type="range"
-              min={0.1}
-              max={1.0}
-              step={0.1}
-              value={settings.opacity}
-              onChange={(e) => handleSettingChange('opacity', parseFloat(e.target.value))}
-              className="w-full"
-            />
-            <div className="flex justify-between text-xs text-gray-500">
-              <span>10%</span>
-              <span>100%</span>
-            </div>
-          </div>
-
         </div>
 
         {/* プレビュー。色は表示側が OS の外観で決めるので、ここでは黒地に白文字で見せる */}
@@ -133,7 +110,6 @@ export const DisplaySettingsComponent: React.FC<DisplaySettingsProps> = ({
               fontSize: `${settings.fontSize}px`,
               color: '#ffffff',
               backgroundColor: '#000000',
-              opacity: settings.opacity,
               borderRadius: '8px',
               padding: '8px 12px',
               display: 'inline-block',

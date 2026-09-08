@@ -44,7 +44,7 @@ Slack の特定のチャンネルの会話をデスクトップに透過表示�
     { "title": "Notion", "url": "https://www.notion.so/leaner/xxxx" }
   ],
   "layoutMode": "split",
-  "display": { "fontSize": 17, "opacity": 0.5 }
+  "display": { "fontSize": 17 }
 }
 ```
 

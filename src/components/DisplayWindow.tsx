@@ -27,6 +27,8 @@ function usePrefersDark(): boolean {
 // メッセージの文字色・背景色は OS の外観で決める（設定には持たない）
 const THEME_DARK = { textColor: "#ffffff", backgroundColor: "#000000" }
 const THEME_LIGHT = { textColor: "#111827", backgroundColor: "#ffffff" }
+// メッセージ背景の不透明度。以前は設定で変えられたが、既定値に固定した
+const MESSAGE_BG_ALPHA = 0.5
 
 export const DisplayWindow: React.FC = () => {
   const [messages, setMessages] = useState<DisplayMessage[]>([])
@@ -222,7 +224,7 @@ interface MessageItemProps {
 
 const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings, dark }) => {
   const { textColor, backgroundColor } = dark ? THEME_DARK : THEME_LIGHT
-  const bgColorWithAlpha = hexToRgba(backgroundColor, displaySettings.opacity)
+  const bgColorWithAlpha = hexToRgba(backgroundColor, MESSAGE_BG_ALPHA)
 
   // 絵文字と mrkdwn の変換は正規表現を6本通すので、テキストが変わらない限り再計算しない
   const textHtml = useMemo(
