@@ -64,8 +64,11 @@ export const tauriAPI = {
     subscribe<number>('slack-last-event', callback),
 
   // 設定・ログのウィンドウ
-  openSettingsWindow: (): Promise<void> =>
-    invoke('open_settings_window'),
+  /** 設定ウィンドウを開く。dialog を渡すと開いてすぐそのダイアログを出す */
+  openSettingsWindow: (dialog?: 'import'): Promise<void> =>
+    invoke('open_settings_window', { dialog: dialog ?? null }),
+  onSettingsOpenDialog: (callback: (dialog: string) => void): (() => void) =>
+    subscribe<string>('settings-open-dialog', callback),
   openLogWindow: (): Promise<void> =>
     invoke('open_log_window'),
   getLogs: (): Promise<AppLogEntry[]> =>

@@ -5,7 +5,7 @@
 //! 開き口は表示パネルの歯車（設定）とアプリメニュー（設定・ログ）。
 
 use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const SETTINGS_LABEL: &str = "settings";
 pub const LOG_LABEL: &str = "log";
@@ -35,8 +35,19 @@ fn show_or_create(
         .map_err(|e| e.to_string())
 }
 
-pub fn open_settings(app: &AppHandle) -> Result<(), String> {
-    show_or_create(app, SETTINGS_LABEL, "settings.html", "Waigaya - 設定", (560.0, 760.0))
+/// `dialog` は開いてすぐ出すダイアログ（今は "import" だけ）。
+/// 新しく作るときは URL のハッシュで、既に開いていればイベントで伝える
+pub fn open_settings(app: &AppHandle, dialog: Option<&str>) -> Result<(), String> {
+    let already_open = app.get_webview_window(SETTINGS_LABEL).is_some();
+    let page = match dialog {
+        Some(d) if !already_open => format!("settings.html#{}", d),
+        _ => "settings.html".to_string(),
+    };
+    show_or_create(app, SETTINGS_LABEL, &page, "Waigaya - 設定", (560.0, 760.0))?;
+    if let (Some(d), true) = (dialog, already_open) {
+        let _ = app.emit_to(SETTINGS_LABEL, "settings-open-dialog", d);
+    }
+    Ok(())
 }
 
 pub fn open_log(app: &AppHandle) -> Result<(), String> {
@@ -44,8 +55,8 @@ pub fn open_log(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
-    open_settings(&app)
+pub fn open_settings_window(dialog: Option<String>, app: AppHandle) -> Result<(), String> {
+    open_settings(&app, dialog.as_deref())
 }
 
 #[tauri::command]
@@ -97,7 +108,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     let result = match id {
-        MENU_SETTINGS => open_settings(app),
+        MENU_SETTINGS => open_settings(app, None),
         MENU_LOG => open_log(app),
         _ => Ok(()),
     };

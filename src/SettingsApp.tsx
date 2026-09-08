@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback } from "react"
-import { SlackConfig, SlackMessage, OAuthInfo, SessionStatus } from "./lib/types"
+import { SlackConfig, OAuthInfo, SessionStatus } from "./lib/types"
 import { tauriAPI } from "./lib/tauri-api"
 import { ChannelManager } from "./components/ChannelManager"
 import { DisplaySettingsComponent } from "./components/DisplaySettings"
 import { EmojiManager } from "./components/EmojiManager"
 import { UserManager } from "./components/UserManager"
-import { SettingsSection } from "./components/SettingsSection"
+import { ImportDialog } from "./components/ImportDialog"
 
 const EMPTY_STATUS: SessionStatus = {
   signedIn: false,
@@ -30,6 +30,8 @@ export const SettingsApp: React.FC = () => {
   const [showConnectionDialog, setShowConnectionDialog] = useState(false)
   const [showDisplaySettings, setShowDisplaySettings] = useState(false)
   const [showEmojiManager, setShowEmojiManager] = useState(false)
+  // アドレスバーの「インポート」からは、開いてすぐこのダイアログを出す（新規はハッシュ、既存はイベント）
+  const [showImport, setShowImport] = useState(() => window.location.hash === "#import")
   const [lastEventAt, setLastEventAt] = useState<Date | null>(null)
 
   const refresh = useCallback(async () => {
@@ -61,6 +63,9 @@ export const SettingsApp: React.FC = () => {
         refresh()
       }),
       tauriAPI.onSlackLastEvent((secs) => setLastEventAt(new Date(secs * 1000))),
+      tauriAPI.onSettingsOpenDialog((dialog) => {
+        if (dialog === "import") setShowImport(true)
+      }),
     ]
     return () => cleanups.forEach((fn) => fn())
   }, [refresh])
@@ -110,34 +115,6 @@ export const SettingsApp: React.FC = () => {
       setIsReconnecting(false)
       refresh()
     }
-  }
-
-  const addSampleMessage = () => {
-    const users = [
-      { name: "Taro", icon: "https://randomuser.me/api/portraits/men/1.jpg" },
-      { name: "Hanako", icon: "https://randomuser.me/api/portraits/women/2.jpg" },
-      { name: "Bot", icon: "https://randomuser.me/api/portraits/lego/1.jpg" },
-      { name: "Yusuke", icon: "https://randomuser.me/api/portraits/men/3.jpg" },
-      { name: "Miku", icon: "https://randomuser.me/api/portraits/women/4.jpg" },
-    ]
-    const texts = [
-      "こんにちは！Slack連携テストです。",
-      "サンプルメッセージを表示します。",
-      "本番環境でも動作しますか？",
-      "これはダミーメッセージです。",
-      "お疲れ様です！",
-      "新しいお知らせがあります。",
-      "Slack連携が成功しました！",
-      "メッセージの表示テスト中です。",
-    ]
-    const user = users[Math.floor(Math.random() * users.length)]
-    const message: SlackMessage = {
-      text: texts[Math.floor(Math.random() * texts.length)],
-      user: user.name,
-      userIcon: user.icon,
-    }
-    // 表示側の TextQueue が Rust からの本物と同じイベントで受ける
-    tauriAPI.addToTextQueue(message)
   }
 
   const formatLastEvent = (date: Date | null): string => {
@@ -221,40 +198,36 @@ export const SettingsApp: React.FC = () => {
           <ChannelManager isConnected={session.connected} />
         </div>
 
-        {/* 設定のインポート / エクスポート */}
-        <SettingsSection
-          onImported={() => refresh()}
-          onError={(message) => setStatusText(message)}
-        />
-
-        {/* テスト機能 */}
+        {/* 表示まわり */}
         <div className="mb-5">
           <div className="bg-white p-4 rounded-xl shadow-md">
-            <h3 className="font-semibold text-lg mb-3">🧪 テスト機能</h3>
-            <button
-              onClick={addSampleMessage}
-              className="bg-blue-600 text-white px-4 py-2 rounded-sm hover:bg-blue-800 mr-2 mb-2"
-            >
-              サンプルメッセージを追加
-            </button>
+            <h3 className="font-semibold text-lg mb-3">🎨 表示</h3>
             <button
               onClick={() => setShowDisplaySettings(true)}
               className="bg-purple-600 text-white px-4 py-2 rounded-sm hover:bg-purple-800 mr-2 mb-2"
             >
-              🎨 表示設定
+              表示設定
             </button>
             <button
               onClick={() => setShowEmojiManager(true)}
-              className="bg-yellow-600 text-white px-4 py-2 rounded-sm hover:bg-yellow-800 mr-2 mb-2"
+              className="bg-yellow-600 text-white px-4 py-2 rounded-sm hover:bg-yellow-800 mr-2 mb-2 disabled:opacity-50"
               disabled={!session.connected}
             >
-              📙 絵文字管理
+              絵文字管理
             </button>
             <p className="text-sm text-gray-600 mt-2">
-              ランダムなサンプルメッセージを表示パネルに流します。表示設定でフォントサイズを調整できます。
+              設定のインポート / エクスポートは、表示ウィンドウ上部のアドレスバー右端から行えます。
             </p>
           </div>
         </div>
+
+        {showImport && (
+          <ImportDialog
+            onClose={() => setShowImport(false)}
+            onImported={() => refresh()}
+            onError={(message) => setStatusText(message)}
+          />
+        )}
 
         {/* 接続設定ダイアログ */}
         {showConnectionDialog && (

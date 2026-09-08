@@ -14,6 +14,8 @@ const pagesSelect = document.getElementById('pages') as HTMLSelectElement;
 const pageFavicon = document.getElementById('page-favicon') as HTMLImageElement;
 const addPageButton = document.getElementById('add-page') as HTMLButtonElement;
 const closePageButton = document.getElementById('close-page') as HTMLButtonElement;
+const importButton = document.getElementById('import') as HTMLButtonElement;
+const exportButton = document.getElementById('export') as HTMLButtonElement;
 
 // 入力中は外から URL を書き換えない（ユーザーが打っている途中で消えないように）
 let editing = false;
@@ -189,4 +191,39 @@ pagesSelect.addEventListener('dblclick', () => {
 tauriAPI.onBrowserTabsChanged((tabs) => {
   showTabs(tabs);
   showUrl(tabs.pages[tabs.active]?.url ?? '');
+});
+
+// 設定のインポート / エクスポート。
+// エクスポートはその場で JSON をクリップボードに入れる。表示設定は localStorage にあり、
+// このバーも同じオリジンなので直接読める。インポートは貼り付け欄が要るので設定ウィンドウの
+// インポートダイアログを開く
+const DISPLAY_SETTINGS_KEY = 'waigayaDisplaySettings';
+function flash(button: HTMLButtonElement, text: string) {
+  const original = button.textContent;
+  button.textContent = text;
+  button.disabled = true;
+  setTimeout(() => {
+    button.textContent = original;
+    button.disabled = false;
+  }, 1600);
+}
+exportButton.addEventListener('click', async () => {
+  try {
+    let display: Record<string, unknown> | null = null;
+    try {
+      const raw = localStorage.getItem(DISPLAY_SETTINGS_KEY);
+      display = raw ? JSON.parse(raw) : null;
+    } catch {
+      display = null;
+    }
+    const json = await tauriAPI.exportProfile(display);
+    await navigator.clipboard.writeText(json);
+    flash(exportButton, '📋 コピーしました');
+  } catch (e) {
+    console.error('エクスポートに失敗:', e);
+    flash(exportButton, '❌ 失敗');
+  }
+});
+importButton.addEventListener('click', () => {
+  tauriAPI.openSettingsWindow('import').catch((e) => console.error('設定を開けません:', e));
 });
