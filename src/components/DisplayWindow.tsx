@@ -10,6 +10,24 @@ interface DisplayMessage extends SlackMessage {
   reactions: ReactionData[]
 }
 
+// OS の外観設定（ダーク / ライト）に追従する。Tauri の webview は
+// prefers-color-scheme を macOS の設定から引いてくれる
+const DARK_QUERY = "(prefers-color-scheme: dark)"
+function usePrefersDark(): boolean {
+  const [dark, setDark] = useState(() => window.matchMedia(DARK_QUERY).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(DARK_QUERY)
+    const onChange = (e: MediaQueryListEvent) => setDark(e.matches)
+    mq.addEventListener("change", onChange)
+    return () => mq.removeEventListener("change", onChange)
+  }, [])
+  return dark
+}
+
+// メッセージの文字色・背景色は OS の外観で決める（設定には持たない）
+const THEME_DARK = { textColor: "#ffffff", backgroundColor: "#000000" }
+const THEME_LIGHT = { textColor: "#111827", backgroundColor: "#ffffff" }
+
 export const DisplayWindow: React.FC = () => {
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [channelName, setChannelName] = useState("waigaya")
@@ -19,6 +37,7 @@ export const DisplayWindow: React.FC = () => {
   // 表示設定は親で1回だけ持つ。以前は MessageItem ごとに1秒間隔で localStorage を
   // 読み直していたので、20件表示で毎秒20回の JSON.parse と再描画が走っていた。
   const [displaySettings, setDisplaySettings] = useState<DisplaySettings>(getDisplaySettings())
+  const dark = usePrefersDark()
 
   useEffect(() => {
     // 初期チャンネル名を取得
@@ -139,10 +158,14 @@ export const DisplayWindow: React.FC = () => {
   return (
     // 並べて表示（split）では後ろにデスクトップが透けると読みにくいので、不透明な背景を敷く
     <div
-      className={`relative m-0 p-0 h-screen text-black overflow-hidden ${
+      className={`relative m-0 p-0 h-screen overflow-hidden ${
         layoutMode === "split"
-          ? "bg-neutral-900 border-l border-gray-600"
-          : "bg-transparent border rounded-2xl border-gray-500"
+          ? dark
+            ? "bg-neutral-900 border-l border-gray-600"
+            : "bg-gray-50 border-l border-gray-300"
+          : dark
+            ? "bg-transparent border rounded-2xl border-gray-500"
+            : "bg-transparent border rounded-2xl border-gray-400"
       }`}
     >
       {/* float では見出しをつかむとパネルが動く。ウィンドウ自体はアドレスバーの空きでつかむ */}
@@ -154,12 +177,14 @@ export const DisplayWindow: React.FC = () => {
         }}
         onMouseEnter={() => layoutMode === "float" && tauriAPI.setCursor("move").catch(() => {})}
         onMouseLeave={() => tauriAPI.setCursor("default").catch(() => {})}
-        className={`w-full bg-black text-white px-2 py-1 text-xs flex items-center justify-between gap-2 select-none ${
-          layoutMode === "float" ? "cursor-move" : ""
-        }`}
+        className={`w-full px-2 py-1 text-xs flex items-center justify-between gap-2 select-none ${
+          dark ? "bg-black text-white" : "bg-gray-200 text-gray-900"
+        } ${layoutMode === "float" ? "cursor-move" : ""}`}
       >
         <span className="truncate">#{channelName}</span>
-        {appVersion && <span className="shrink-0 text-gray-400">v{appVersion}</span>}
+        {appVersion && (
+          <span className={`shrink-0 ${dark ? "text-gray-400" : "text-gray-500"}`}>v{appVersion}</span>
+        )}
       </div>
       {/* float では右下の角でリサイズ */}
       {layoutMode === "float" && (
@@ -181,7 +206,7 @@ export const DisplayWindow: React.FC = () => {
       <div className="flex flex-col overflow-hidden">
         <AnimatePresence>
           {messages.map((message) => (
-            <MessageItem key={message.id} message={message} displaySettings={displaySettings} />
+            <MessageItem key={message.id} message={message} displaySettings={displaySettings} dark={dark} />
           ))}
         </AnimatePresence>
       </div>
@@ -192,13 +217,12 @@ export const DisplayWindow: React.FC = () => {
 interface MessageItemProps {
   message: DisplayMessage
   displaySettings: DisplaySettings
+  dark: boolean
 }
 
-const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings }) => {
-  const bgColorWithAlpha = hexToRgba(
-    displaySettings.backgroundColor,
-    displaySettings.opacity,
-  )
+const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings, dark }) => {
+  const { textColor, backgroundColor } = dark ? THEME_DARK : THEME_LIGHT
+  const bgColorWithAlpha = hexToRgba(backgroundColor, displaySettings.opacity)
 
   // 絵文字と mrkdwn の変換は正規表現を6本通すので、テキストが変わらない限り再計算しない
   const textHtml = useMemo(
@@ -224,7 +248,7 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings }) =
       transition={{ duration: 0.4, ease: "easeOut" }}
       style={{
         backgroundColor: bgColorWithAlpha,
-        color: displaySettings.textColor,
+        color: textColor,
         overflowWrap: "break-word",
       }}
       className="px-2 py-2 h-max"
@@ -233,7 +257,7 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings }) =
         <div className="mb-1 pl-2 " style={{ opacity: 0.7 }}>
           <div
             className="text-xs truncate"
-            style={{ color: displaySettings.textColor, maxWidth: "100%" }}
+            style={{ color: textColor, maxWidth: "100%" }}
           >
             <span className="text-xs">↩</span>「<span dangerouslySetInnerHTML={{ __html: replyHtml }} />」
           </div>
@@ -248,7 +272,7 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings }) =
         <div className="flex flex-col">
           <div
             className="text-[15px] font-bold leading-snug"
-            style={{ color: displaySettings.textColor }}
+            style={{ color: textColor }}
           >
             {message.user}
           </div>
@@ -256,7 +280,7 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings }) =
             <div
               style={{
                 fontSize: `${displaySettings.fontSize}px`,
-                color: displaySettings.textColor,
+                color: textColor,
               }}
               className="font-normal leading-snug tracking-tight"
               dangerouslySetInnerHTML={{ __html: textHtml }}
@@ -282,8 +306,8 @@ const MessageItem: React.FC<MessageItemProps> = ({ message, displaySettings }) =
                   key={r.name}
                   className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs"
                   style={{
-                    backgroundColor: "rgba(255,255,255,0.15)",
-                    color: displaySettings.textColor,
+                    backgroundColor: dark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.08)",
+                    color: textColor,
                   }}
                 >
                   <span

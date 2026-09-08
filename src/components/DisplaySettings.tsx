@@ -1,20 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { tauriAPI } from '../lib/tauri-api';
 
+// 文字色・背景色は設定に持たない。OS の外観（ダーク / ライト）から DisplayWindow が決める
 export interface DisplaySettings {
-  fontSize: number;        // フォントサイズ（現行：20px）
-  textColor: string;       // テキスト色（現行：#ffffff）
-  backgroundColor: string; // 背景色（現行：#000000）
-  opacity: number;         // 透明度（現行：0.5、範囲0.0-1.0）
+  fontSize: number;        // フォントサイズ
+  opacity: number;         // 背景の不透明度（範囲0.0-1.0）
 }
 
-// 現行システムのデフォルト値に合わせて調整
 const DEFAULT_SETTINGS: DisplaySettings = {
   fontSize: 17,
-  textColor: '#ffffff',   // 現行システムのデフォルト値
-  backgroundColor: '#000000', // 現行システムのデフォルト値
-  opacity: 0.5,          // 現行システムのデフォルト値
+  opacity: 0.5,
 };
+
+// 保存 JSON には昔の textColor / backgroundColor が残っていることがあるので、知っているキーだけ拾う
+function pickKnown(parsed: Partial<Record<keyof DisplaySettings, unknown>>): DisplaySettings {
+  const out: DisplaySettings = { ...DEFAULT_SETTINGS };
+  if (typeof parsed.fontSize === 'number') out.fontSize = parsed.fontSize;
+  if (typeof parsed.opacity === 'number') out.opacity = parsed.opacity;
+  return out;
+}
 
 interface DisplaySettingsProps {
   isOpen: boolean;
@@ -35,7 +39,7 @@ export const DisplaySettingsComponent: React.FC<DisplaySettingsProps> = ({
     if (savedSettings) {
       try {
         const parsed = JSON.parse(savedSettings);
-        setSettings({ ...DEFAULT_SETTINGS, ...parsed });
+        setSettings(pickKnown(parsed));
       } catch (error) {
         console.error('表示設定の読み込みエラー:', error);
       }
@@ -43,7 +47,7 @@ export const DisplaySettingsComponent: React.FC<DisplaySettingsProps> = ({
   }, []);
 
   // 設定が変更されたときの処理（現行システムのリアルタイム反映と同等）
-  const handleSettingChange = (key: keyof DisplaySettings, value: number | string) => {
+  const handleSettingChange = (key: keyof DisplaySettings, value: number) => {
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     
@@ -99,46 +103,6 @@ export const DisplaySettingsComponent: React.FC<DisplaySettingsProps> = ({
             </div>
           </div>
 
-          {/* テキスト色 */}
-          <div>
-            <label className="block mb-1 font-semibold">テキスト色</label>
-            <div className="flex items-center gap-2">
-              <input
-                type="color"
-                value={settings.textColor}
-                onChange={(e) => handleSettingChange('textColor', e.target.value)}
-                className="w-12 h-8 border rounded-sm"
-              />
-              <input
-                type="text"
-                value={settings.textColor}
-                onChange={(e) => handleSettingChange('textColor', e.target.value)}
-                className="border rounded-sm px-2 py-1 font-mono text-sm flex-1"
-                placeholder="#000000"
-              />
-            </div>
-          </div>
-
-          {/* 背景色 */}
-          <div>
-            <label className="block mb-1 font-semibold">背景色</label>
-            <div className="flex items-center gap-2">
-              <input
-                type="color"
-                value={settings.backgroundColor}
-                onChange={(e) => handleSettingChange('backgroundColor', e.target.value)}
-                className="w-12 h-8 border rounded-sm"
-              />
-              <input
-                type="text"
-                value={settings.backgroundColor}
-                onChange={(e) => handleSettingChange('backgroundColor', e.target.value)}
-                className="border rounded-sm px-2 py-1 font-mono text-sm flex-1"
-                placeholder="#ffffff"
-              />
-            </div>
-          </div>
-
           {/* 透明度 */}
           <div>
             <label className="block mb-1 font-semibold">
@@ -161,14 +125,14 @@ export const DisplaySettingsComponent: React.FC<DisplaySettingsProps> = ({
 
         </div>
 
-        {/* プレビュー */}
+        {/* プレビュー。色は表示側が OS の外観で決めるので、ここでは黒地に白文字で見せる */}
         <div className="mt-4 p-3 border rounded-sm">
           <div className="text-sm font-semibold mb-2">プレビュー:</div>
           <div
             style={{
               fontSize: `${settings.fontSize}px`,
-              color: settings.textColor,
-              backgroundColor: settings.backgroundColor,
+              color: '#ffffff',
+              backgroundColor: '#000000',
               opacity: settings.opacity,
               borderRadius: '8px',
               padding: '8px 12px',
@@ -204,7 +168,7 @@ export const getDisplaySettings = (): DisplaySettings => {
   const savedSettings = localStorage.getItem('waigayaDisplaySettings');
   if (savedSettings) {
     try {
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(savedSettings) };
+      return pickKnown(JSON.parse(savedSettings));
     } catch (error) {
       console.error('表示設定の読み込みエラー:', error);
     }
