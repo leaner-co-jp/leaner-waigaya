@@ -193,37 +193,11 @@ tauriAPI.onBrowserTabsChanged((tabs) => {
   showUrl(tabs.pages[tabs.active]?.url ?? '');
 });
 
-// 設定のインポート / エクスポート。
-// エクスポートはその場で JSON をクリップボードに入れる。表示設定は localStorage にあり、
-// このバーも同じオリジンなので直接読める。インポートは貼り付け欄が要るので設定ウィンドウの
-// インポートダイアログを開く
-const DISPLAY_SETTINGS_KEY = 'waigayaDisplaySettings';
-function flash(button: HTMLButtonElement, text: string) {
-  const original = button.textContent;
-  button.textContent = text;
-  button.disabled = true;
-  setTimeout(() => {
-    button.textContent = original;
-    button.disabled = false;
-  }, 1600);
-}
-exportButton.addEventListener('click', async () => {
-  try {
-    let display: Record<string, unknown> | null = null;
-    try {
-      const raw = localStorage.getItem(DISPLAY_SETTINGS_KEY);
-      display = raw ? JSON.parse(raw) : null;
-    } catch {
-      display = null;
-    }
-    const json = await tauriAPI.exportProfile(display);
-    await navigator.clipboard.writeText(json);
-    flash(exportButton, '📋 コピーしました');
-  } catch (e) {
-    console.error('エクスポートに失敗:', e);
-    flash(exportButton, '❌ 失敗');
-  }
-});
+// 設定のインポート / エクスポート。どちらも専用の小ウィンドウ（profile.html）でダイアログを出す。
+// バー自体は 36px しか無いので中には置けず、設定ウィンドウとも別にしてある
 importButton.addEventListener('click', () => {
-  tauriAPI.openSettingsWindow('import').catch((e) => console.error('設定を開けません:', e));
+  tauriAPI.openProfileWindow('import').catch((e) => console.error('インポート画面を開けません:', e));
+});
+exportButton.addEventListener('click', () => {
+  tauriAPI.openProfileWindow('export').catch((e) => console.error('エクスポート画面を開けません:', e));
 });

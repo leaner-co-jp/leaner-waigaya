@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const SETTINGS_LABEL: &str = "settings";
 pub const LOG_LABEL: &str = "log";
+pub const PROFILE_LABEL: &str = "profile";
 
 const MENU_SETTINGS: &str = "open-settings";
 const MENU_LOG: &str = "open-log";
@@ -35,19 +36,23 @@ fn show_or_create(
         .map_err(|e| e.to_string())
 }
 
-/// `dialog` は開いてすぐ出すダイアログ（今は "import" だけ）。
-/// 新しく作るときは URL のハッシュで、既に開いていればイベントで伝える
-pub fn open_settings(app: &AppHandle, dialog: Option<&str>) -> Result<(), String> {
-    let already_open = app.get_webview_window(SETTINGS_LABEL).is_some();
-    let page = match dialog {
-        Some(d) if !already_open => format!("settings.html#{}", d),
-        _ => "settings.html".to_string(),
-    };
-    show_or_create(app, SETTINGS_LABEL, &page, "Waigaya - 設定", (560.0, 760.0))?;
-    if let (Some(d), true) = (dialog, already_open) {
-        let _ = app.emit_to(SETTINGS_LABEL, "settings-open-dialog", d);
+pub fn open_settings(app: &AppHandle) -> Result<(), String> {
+    show_or_create(app, SETTINGS_LABEL, "settings.html", "Waigaya - 設定", (560.0, 760.0))
+}
+
+/// 設定のインポート / エクスポート用の小ウィンドウ。`dialog` は "import" / "export"。
+/// 新しく作るときは URL のハッシュで、既に開いていればイベントで切り替える
+pub fn open_profile(app: &AppHandle, dialog: &str) -> Result<(), String> {
+    if !matches!(dialog, "import" | "export") {
+        return Err(format!("不明なダイアログ: {}", dialog));
     }
-    Ok(())
+    if app.get_webview_window(PROFILE_LABEL).is_some() {
+        show_or_create(app, PROFILE_LABEL, "profile.html", "Waigaya - 設定の受け渡し", (0.0, 0.0))?;
+        let _ = app.emit_to(PROFILE_LABEL, "profile-open-dialog", dialog);
+        return Ok(());
+    }
+    let page = format!("profile.html#{}", dialog);
+    show_or_create(app, PROFILE_LABEL, &page, "Waigaya - 設定の受け渡し", (520.0, 480.0))
 }
 
 pub fn open_log(app: &AppHandle) -> Result<(), String> {
@@ -55,8 +60,13 @@ pub fn open_log(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_settings_window(dialog: Option<String>, app: AppHandle) -> Result<(), String> {
-    open_settings(&app, dialog.as_deref())
+pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
+    open_settings(&app)
+}
+
+#[tauri::command]
+pub fn open_profile_window(dialog: String, app: AppHandle) -> Result<(), String> {
+    open_profile(&app, &dialog)
 }
 
 #[tauri::command]
@@ -108,7 +118,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     let result = match id {
-        MENU_SETTINGS => open_settings(app, None),
+        MENU_SETTINGS => open_settings(app),
         MENU_LOG => open_log(app),
         _ => Ok(()),
     };

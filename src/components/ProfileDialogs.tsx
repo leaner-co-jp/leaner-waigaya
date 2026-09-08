@@ -5,10 +5,10 @@ import { getDisplaySettings } from "./DisplaySettings"
 const DISPLAY_SETTINGS_KEY = "waigayaDisplaySettings"
 
 /**
- * 設定のインポートダイアログ。
- * Slack の Client ID・監視チャンネル・ブラウザのページ・レイアウト・表示設定を1つの JSON で受け取る。
- * 開き口はアドレスバー右端の「インポート」（設定ウィンドウをこのダイアログ付きで開く）。
- * エクスポートはアドレスバーがその場でクリップボードに入れるので、ダイアログは無い
+ * 設定のインポート / エクスポートのダイアログ。
+ * Slack の Client ID・監視チャンネル・ブラウザのページ・レイアウト・表示設定を1つの JSON で扱う。
+ * アドレスバー右端のボタンから専用の小さいウィンドウ（profile.html）で開く。
+ * 設定ウィンドウの中には置かない
  */
 const DialogFrame: React.FC<{ title: string; onClose: () => void; children: React.ReactNode }> = ({
   title,
@@ -90,6 +90,63 @@ export const ImportDialog: React.FC<{
           className="shrink-0 bg-blue-600 text-white rounded-sm px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
         >
           {isImporting ? "インポート中..." : "インポート"}
+        </button>
+      </div>
+    </DialogFrame>
+  )
+}
+
+export const ExportDialog: React.FC<{ onClose: () => void; onError: (message: string) => void }> = ({
+  onClose,
+  onError,
+}) => {
+  const [json, setJson] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  // 開いたときに今の設定を取り出す
+  React.useEffect(() => {
+    tauriAPI
+      .exportProfile(getDisplaySettings() as unknown as Record<string, unknown>)
+      .then(setJson)
+      .catch((error) => {
+        setNotice(`❌ エクスポートに失敗: ${error}`)
+        onError(`エクスポート失敗: ${error}`)
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const copy = async () => {
+    if (json === null) return
+    try {
+      await navigator.clipboard.writeText(json)
+      setNotice("📋 クリップボードにコピーしました")
+    } catch (error) {
+      setNotice(`❌ コピーに失敗: ${error}`)
+    }
+  }
+
+  return (
+    <DialogFrame title="📤 設定のエクスポート" onClose={onClose}>
+      <p className="text-xs text-gray-500 mb-2">
+        今の設定を JSON にしたものです。この内容を配れば、受け取った人はインポートするだけで同じ設定になります。
+        サインイン用のトークンやウィンドウの位置は含みません。
+      </p>
+      <textarea
+        value={json ?? "読み込み中..."}
+        readOnly
+        rows={12}
+        spellCheck={false}
+        onFocus={(e) => e.currentTarget.select()}
+        className="w-full border border-gray-300 rounded-sm p-2 text-xs font-mono bg-gray-50 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+      />
+      <div className="flex items-center justify-between mt-3 gap-3">
+        <span className="text-xs text-gray-600 break-all">{notice}</span>
+        <button
+          onClick={copy}
+          disabled={json === null}
+          className="shrink-0 bg-blue-600 text-white rounded-sm px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
+        >
+          クリップボードにコピー
         </button>
       </div>
     </DialogFrame>

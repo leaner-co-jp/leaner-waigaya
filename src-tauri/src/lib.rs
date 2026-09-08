@@ -70,6 +70,7 @@ pub fn run() {
             // Settings / log windows
             aux_windows::open_settings_window,
             aux_windows::open_log_window,
+            aux_windows::open_profile_window,
             app_log::get_logs,
             app_log::clear_logs,
             // Slack commands

@@ -24,7 +24,7 @@ cd src-tauri && cargo check  # Rustのコンパイルエラーだけ素早く確
 
 ### 設定 JSON（プロファイル）
 
-`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`ImportDialog.tsx` が書いて `display-settings-update` を飛ばす。インポートとエクスポートの入口はアドレスバー（`browser-bar`）右端のボタンで、エクスポートはバーがその場で `export_profile` の JSON をクリップボードに入れ、インポートは `open_settings_window(dialog: "import")` で設定ウィンドウをインポートダイアログ付きで開く（新規は `settings.html#import`、既に開いていれば `settings-open-dialog` イベント）。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
+`commands/profile.rs` の `WaigayaProfile` が配布用の型。Client ID・監視チャンネル ID・ブラウザで開くページ（`pages`）・レイアウト・表示設定をまとめて持つ。`import_profile` が検証してから各保存先に振り分ける（Client ID とチャンネルは `slack-config.json`、pages と layoutMode は `window-state.json`）。表示設定はフロントの localStorage にあるので Rust は `serde_json::Value` のまま素通しし、`ProfileDialogs.tsx` の `ImportDialog` が書いて `display-settings-update` を飛ばす。インポートとエクスポートの入口はアドレスバー（`browser-bar`）右端のボタンで、どちらも `open_profile_window(dialog)` で専用の小ウィンドウ（`profile.html` → `ProfileApp.tsx`、ラベル `profile`）を開いてダイアログを出す（新規は `profile.html#import` / `#export` のハッシュ、既に開いていれば `profile-open-dialog` イベントで切り替え）。設定ウィンドウの中には置かない。ダイアログの「閉じる」とインポート成功はウィンドウを閉じる。`export_profile` は逆向きで、トークンやパネル位置のような端末ごとの状態は入れない。ローカルの保存ファイルをそのまま配る形にはしないこと。チャンネルは ID だけ受けて、名前は `fill_channel_names` がトークンのあるとき（import 時とサインイン直後）に埋める。`pages` はブラウザのタブになる（下記）。
 
 Socket Mode（Bot Token + App Token）経路は撤去済み。Slack との接続はユーザートークンでのポーリングだけ。
 

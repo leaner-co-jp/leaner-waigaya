@@ -5,7 +5,6 @@ import { ChannelManager } from "./components/ChannelManager"
 import { DisplaySettingsComponent } from "./components/DisplaySettings"
 import { EmojiManager } from "./components/EmojiManager"
 import { UserManager } from "./components/UserManager"
-import { ImportDialog } from "./components/ImportDialog"
 
 const EMPTY_STATUS: SessionStatus = {
   signedIn: false,
@@ -30,8 +29,6 @@ export const SettingsApp: React.FC = () => {
   const [showConnectionDialog, setShowConnectionDialog] = useState(false)
   const [showDisplaySettings, setShowDisplaySettings] = useState(false)
   const [showEmojiManager, setShowEmojiManager] = useState(false)
-  // アドレスバーの「インポート」からは、開いてすぐこのダイアログを出す（新規はハッシュ、既存はイベント）
-  const [showImport, setShowImport] = useState(() => window.location.hash === "#import")
   const [lastEventAt, setLastEventAt] = useState<Date | null>(null)
 
   const refresh = useCallback(async () => {
@@ -63,9 +60,6 @@ export const SettingsApp: React.FC = () => {
         refresh()
       }),
       tauriAPI.onSlackLastEvent((secs) => setLastEventAt(new Date(secs * 1000))),
-      tauriAPI.onSettingsOpenDialog((dialog) => {
-        if (dialog === "import") setShowImport(true)
-      }),
     ]
     return () => cleanups.forEach((fn) => fn())
   }, [refresh])
@@ -220,14 +214,6 @@ export const SettingsApp: React.FC = () => {
             </p>
           </div>
         </div>
-
-        {showImport && (
-          <ImportDialog
-            onClose={() => setShowImport(false)}
-            onImported={() => refresh()}
-            onError={(message) => setStatusText(message)}
-          />
-        )}
 
         {/* 接続設定ダイアログ */}
         {showConnectionDialog && (

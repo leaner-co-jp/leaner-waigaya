@@ -5,7 +5,8 @@
   "windows": [
     "display",
     "settings",
-    "log"
+    "log",
+    "profile"
   ],
   "permissions": [
     "core:default",
@@ -15,6 +16,7 @@
     "core:window:default",
     "core:window:allow-get-all-windows",
     "core:window:allow-start-dragging",
+    "core:window:allow-close",
     "opener:default",
     "process:allow-restart",
     "updater:default"

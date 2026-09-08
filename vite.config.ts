@@ -33,6 +33,7 @@ export default defineConfig({
         display: './display.html',
         settings: './settings.html',
         log: './log.html',
+        profile: './profile.html',
         browserBar: './browser-bar.html',
         dragSurface: './drag-surface.html',
       },
