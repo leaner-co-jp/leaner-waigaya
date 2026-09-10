@@ -21,6 +21,8 @@ pub struct SessionStatus {
     pub client_id_configured: bool,
     pub channel_count: usize,
     pub team_name: String,
+    /// 切れた理由（トークン失効など）。繋がっているか未サインインなら None
+    pub last_error: Option<String>,
 }
 
 #[tauri::command]
@@ -33,6 +35,7 @@ pub async fn get_session_status(slack: State<'_, SlackClientState>) -> Result<Se
         client_id_configured,
         channel_count: config.channels.len(),
         team_name: config.team_name.clone(),
+        last_error: slack.last_error().await,
     })
 }
 
@@ -46,6 +49,15 @@ pub async fn slack_connect(
     slack.update_config(config).await;
     // 起動時の自動接続はここを通る。名前がまだ無いチャンネルを埋めて、
     // 先に開いている Display の見出しへ知らせる
+    // 期限切れならここでリフレッシュする。ポーリングの中で失敗すると非同期の切断になって
+    // 「再接続」ボタンの結果として返せないので、先に同期で済ませる
+    if slack.current_config().await.has_user_token() {
+        if let Err(e) = slack.refresh_token_if_needed(&app_handle).await {
+            slack.set_last_error(e.clone()).await;
+            let _ = app_handle.emit("session-changed", ());
+            return Ok(SlackConnectionResult { success: false, error: Some(e) });
+        }
+    }
     slack.fill_channel_names(&storage).await;
     let _ = app_handle.emit("channel-updated", &slack.get_current_channel_name().await);
     let result = slack.connect(app_handle.clone()).await;

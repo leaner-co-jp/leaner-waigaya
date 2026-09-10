@@ -11,6 +11,7 @@ const EMPTY_STATUS: SessionStatus = {
   clientIdConfigured: false,
   channelCount: 0,
   teamName: "",
+  lastError: null,
 }
 
 /**
@@ -123,6 +124,7 @@ export const SettingsApp: React.FC = () => {
     if (statusText) return statusText
     if (!session.signedIn) return "Slack にサインインしてください"
     if (session.connected) return `接続中（${session.teamName || "Slack"}）`
+    if (session.lastError) return `切断: ${session.lastError}`
     return "サインイン済み・未接続"
   })()
 
@@ -162,13 +164,23 @@ export const SettingsApp: React.FC = () => {
               </div>
               <div className="flex gap-1">
                 {session.signedIn && !session.connected && (
-                  <button
-                    className="small-btn bg-gray-200 text-gray-800 px-3 py-1 rounded-sm text-sm hover:bg-gray-300 disabled:opacity-50"
-                    onClick={reconnect}
-                    disabled={isReconnecting}
-                  >
-                    再接続
-                  </button>
+                  <>
+                    <button
+                      className="small-btn bg-gray-200 text-gray-800 px-3 py-1 rounded-sm text-sm hover:bg-gray-300 disabled:opacity-50"
+                      onClick={reconnect}
+                      disabled={isReconnecting || isSigningIn}
+                    >
+                      再接続
+                    </button>
+                    {/* トークンが失効していると再接続では直らない。ダイアログを開かずにサインインし直せるようにする */}
+                    <button
+                      className="small-btn bg-[#4A154B] text-white px-3 py-1 rounded-sm text-sm hover:bg-[#611f69] disabled:opacity-50"
+                      onClick={signInWithSlack}
+                      disabled={isSigningIn || isReconnecting || oauthInfo?.clientIdConfigured === false}
+                    >
+                      {isSigningIn ? "許可を待っています..." : "Slack でサインイン"}
+                    </button>
+                  </>
                 )}
                 <button
                   className="small-btn bg-blue-600 text-white px-3 py-1 rounded-sm text-sm hover:bg-blue-700 disabled:opacity-50"

@@ -40,10 +40,23 @@ async fn run(app: AppHandle) {
         return;
     }
 
+    // アクセストークンは12時間で切れるので、前回起動から間が空いていればまず更新する。
+    // これをせずに auth.test を叩くと invalid_auth で止まり、リフレッシュトークンが生きていても
+    // 「サインインし直し」を求めることになる
+    if let Err(e) = slack.refresh_token_if_needed(&app).await {
+        let msg = format!("トークンの更新に失敗: {}", e);
+        slack.set_last_error(msg.clone()).await;
+        app_log::emit_slack_error(&app, msg);
+        let _ = app.emit("session-changed", ());
+        return;
+    }
+
     let test = slack.test_connection().await;
     if !test.success {
         // トークンが壊れているなど。ポーリングを張っても同じ理由で落ちるので止める
-        app_log::emit_slack_error(&app, format!("接続テスト失敗: {}", test.error.unwrap_or_default()));
+        let msg = format!("接続テスト失敗: {}", test.error.unwrap_or_default());
+        slack.set_last_error(msg.clone()).await;
+        app_log::emit_slack_error(&app, msg);
         let _ = app.emit("session-changed", ());
         return;
     }
@@ -55,7 +68,10 @@ async fn run(app: AppHandle) {
     let connected = slack.connect(app.clone()).await;
     let _ = app.emit("session-changed", ());
     if !connected.success {
-        app_log::emit_slack_error(&app, format!("自動接続失敗: {}", connected.error.unwrap_or_default()));
+        let msg = format!("自動接続失敗: {}", connected.error.unwrap_or_default());
+        slack.set_last_error(msg.clone()).await;
+        app_log::emit_slack_error(&app, msg);
+        let _ = app.emit("session-changed", ());
         return;
     }
 

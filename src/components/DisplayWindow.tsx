@@ -212,9 +212,19 @@ export const DisplayWindow: React.FC = () => {
         <span className="flex items-center gap-1.5 min-w-0">
           <span
             className={`shrink-0 inline-block w-2 h-2 rounded-full ${
-              session?.connected ? "bg-green-500" : session?.signedIn ? "bg-yellow-400" : "bg-gray-400"
+              session?.connected
+                ? "bg-green-500"
+                : session?.signedIn
+                  ? session.lastError ? "bg-red-500" : "bg-yellow-400"
+                  : "bg-gray-400"
             }`}
-            title={session?.connected ? "Slack に接続中" : session?.signedIn ? "未接続" : "サインインしていません"}
+            title={
+              session?.connected
+                ? "Slack に接続中"
+                : session?.signedIn
+                  ? session.lastError ? `切断: ${session.lastError}` : "未接続"
+                  : "サインインしていません"
+            }
           />
           <span className="truncate">#{channelName}</span>
         </span>
@@ -247,6 +257,20 @@ export const DisplayWindow: React.FC = () => {
         <div className={`px-2 py-1 text-xs flex items-center justify-between gap-2 ${dark ? "bg-amber-900/80 text-amber-100" : "bg-amber-100 text-amber-900"}`}>
           <span className="truncate">自動更新に失敗しました（{update.message}）</span>
           <button onClick={update.retry} className="shrink-0 underline">再試行</button>
+        </div>
+      )}
+      {/* サインイン済みなのに切れている（トークン失効など）。丸の色だけでは気付けないので文で出す */}
+      {session?.signedIn && !session.connected && session.lastError && (
+        <div className={`px-2 py-1 text-xs flex items-center justify-between gap-2 ${dark ? "bg-red-900/80 text-red-100" : "bg-red-100 text-red-900"}`}>
+          <span className="truncate" title={session.lastError}>
+            Slack との接続が切れています。設定から「Slack でサインイン」をやり直してください
+          </span>
+          <button
+            onClick={() => tauriAPI.openSettingsWindow().catch(() => {})}
+            className="shrink-0 underline"
+          >
+            設定を開く
+          </button>
         </div>
       )}
       {session && messages.length === 0 && (!session.signedIn || session.channelCount === 0) && (

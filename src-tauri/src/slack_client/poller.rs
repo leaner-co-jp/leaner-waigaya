@@ -120,7 +120,11 @@ impl SlackClientState {
                     // 取得成功を待つと、チャンネルを追加するまで永久に「開始待ち」のまま
                     if !connected_notified {
                         connected_notified = true;
-                        inner.write().await.is_connected = true;
+                        {
+                            let mut w = inner.write().await;
+                            w.is_connected = true;
+                            w.last_error = None;
+                        }
                         let _ = app_handle.emit("slack-connected", ());
                         crate::app_log::info(&app_handle, "接続", "Slack に接続（ポーリング開始）");
                     }
@@ -179,8 +183,27 @@ impl SlackClientState {
         app_handle: &tauri::AppHandle,
         msg: &str,
     ) {
-        inner.write().await.is_connected = false;
+        {
+            let mut w = inner.write().await;
+            w.is_connected = false;
+            w.last_error = Some(msg.to_string());
+        }
         crate::app_log::emit_slack_error(app_handle, msg);
+    }
+
+    /// 起動時や「再接続」の前に呼ぶ。期限切れならリフレッシュしてから auth.test に進めるようにする。
+    /// ポーリングの巡回でも同じ関数を使うので、失効の扱いは1か所で済む。
+    /// 期限内で更新に失敗しただけなら古いトークンで続けるので Ok
+    pub async fn refresh_token_if_needed(&self, app_handle: &tauri::AppHandle) -> Result<(), String> {
+        match Self::ensure_fresh_token(&self.inner, app_handle).await {
+            Ok(_) => Ok(()),
+            Err(PollError::Transient(msg)) => {
+                crate::app_log::emit_slack_warning(app_handle, msg);
+                Ok(())
+            }
+            Err(PollError::Fatal(msg)) => Err(msg),
+            Err(PollError::RateLimited(_)) => Ok(()),
+        }
     }
 
     /// 失効が近ければリフレッシュして保存する。使うトークンを返す。

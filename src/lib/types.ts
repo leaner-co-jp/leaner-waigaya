@@ -26,6 +26,8 @@ export interface SessionStatus {
   clientIdConfigured: boolean;
   channelCount: number;
   teamName: string;
+  /** 切れた理由（トークン失効など）。繋がっているか未サインインなら null */
+  lastError: string | null;
 }
 
 /** Rust 側に溜めているアプリ内ログの1件 */

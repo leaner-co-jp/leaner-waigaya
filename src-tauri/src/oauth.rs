@@ -61,6 +61,17 @@ struct AccessResponse {
     authed_user: Option<AuthedUser>,
     #[serde(default)]
     team: Option<Team>,
+    /// リフレッシュ（grant_type=refresh_token）の応答は authed_user に入れ子にならず、
+    /// トークン一式がトップレベルに `token_type: "user"` 付きで返る。初回サインインの
+    /// 応答と形が違うので、両方受けられるようにしておく
+    #[serde(default)]
+    token_type: Option<String>,
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_in: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -301,9 +312,21 @@ async fn request_access(params: &[(&str, &str)]) -> Result<UserTokens, String> {
             other => format!("oauth.v2.access エラー: {}", other),
         });
     }
-    let authed = body
-        .authed_user
-        .ok_or_else(|| "応答に authed_user がありません".to_string())?;
+    let authed = match body.authed_user {
+        Some(a) => a,
+        // リフレッシュ応答（トップレベルにユーザートークン）を authed_user の形に寄せる
+        None if body.token_type.as_deref() == Some("user")
+            || body.access_token.as_deref().map_or(false, |t| t.contains("xoxp-")) =>
+        {
+            AuthedUser {
+                id: None,
+                access_token: body.access_token.clone(),
+                refresh_token: body.refresh_token.clone(),
+                expires_in: body.expires_in,
+            }
+        }
+        None => return Err("応答に authed_user がありません".to_string()),
+    };
     let access_token = authed
         .access_token
         .filter(|t| !t.is_empty())

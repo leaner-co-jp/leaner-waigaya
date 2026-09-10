@@ -405,6 +405,8 @@ struct SlackClientInner {
     poll_cancel: Option<tokio::sync::watch::Sender<bool>>,
     poll_task: Option<tokio::task::JoinHandle<()>>,
     last_event_at: Option<std::time::SystemTime>,
+    /// 切れた理由。接続できたら消す。表示パネルと設定画面が「再サインインが要る」と示すのに使う
+    last_error: Option<String>,
 }
 
 impl SlackClientInner {
@@ -439,6 +441,7 @@ impl SlackClientState {
                 poll_cancel: None,
                 poll_task: None,
                 last_event_at: None,
+                last_error: None,
             })),
         }
     }
@@ -505,6 +508,7 @@ impl SlackClientState {
         inner.config.token_expires_at = None;
         inner.config.authed_user_id.clear();
         inner.config.team_name.clear();
+        inner.last_error = None;
         inner.config.clone()
     }
 
@@ -518,6 +522,15 @@ impl SlackClientState {
 
     pub async fn is_connected(&self) -> bool {
         self.inner.read().await.is_connected
+    }
+
+    pub async fn last_error(&self) -> Option<String> {
+        self.inner.read().await.last_error.clone()
+    }
+
+    /// 接続が切れた理由を覚える（`get_session_status` で UI に出す）
+    pub async fn set_last_error(&self, msg: impl Into<String>) {
+        self.inner.write().await.last_error = Some(msg.into());
     }
 
     // --- 接続管理 ---
