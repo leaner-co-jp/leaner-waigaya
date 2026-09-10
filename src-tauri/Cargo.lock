@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "leaner-waigaya"
-version = "1.5.2"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
