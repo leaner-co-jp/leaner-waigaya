@@ -192,11 +192,39 @@ export const tauriAPI = {
     invoke('select_browser_tab', { index }),
   addBrowserTab: (url?: string): Promise<void> =>
     invoke('add_browser_tab', { url: url ?? null }),
+  /** 固定タブは閉じられない（Rust 側で弾く） */
   closeBrowserTab: (index: number): Promise<void> =>
     invoke('close_browser_tab', { index }),
+  /** 固定すると固定タブ群の末尾へ、解除すると普通のタブ群の先頭へ動く */
+  pinBrowserTab: (index: number, pinned: boolean): Promise<void> =>
+    invoke('pin_browser_tab', { index, pinned }),
+  /** 空にすればページの <title> に戻る */
   renameBrowserTab: (index: number, title: string): Promise<void> =>
     invoke('rename_browser_tab', { index, title }),
-  /** タブの URL のオリジンの favicon を data URL で。無ければ null */
+  /** 固定タブ群と普通のタブ群をまたぐ移動は Rust 側で弾く */
+  moveBrowserTab: (from: number, to: number): Promise<void> =>
+    invoke('move_browser_tab', { from, to }),
+  /** タブのコンテキストメニュー（ネイティブ）をバー内の座標に開く */
+  popupTabMenu: (index: number, x: number, y: number): Promise<void> =>
+    invoke('popup_tab_menu', { index, x, y }),
+  /** メニューの「名前を変更…」。payload はタブの番号で、入力欄はバー側が出す */
+  onBrowserTabRename: (callback: (index: number) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<number>('browser-tab-rename', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
+  /** メニュー「表示 > URL を開く…」（⌘L）。バーが URL 欄を出す */
+  onBrowserOpenUrl: (callback: () => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen('browser-open-url', () => {
+      callback();
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
   getFavicon: (url: string): Promise<string | null> =>
     invoke('get_favicon', { url }),
   onBrowserTabsChanged: (callback: (tabs: BrowserTabs) => void): (() => void) => {

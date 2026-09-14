@@ -40,18 +40,29 @@ export interface AppLogEntry {
   message: string;
 }
 
-/** ブラウザのタブ（設定 JSON で配る）。url はそのタブで最後に開いていた URL */
-export interface BrowserPage {
-  /** 人が付けた名前。空ならページのタイトルを出す */
+/**
+ * ブラウザのタブ。配列は常に「固定タブ…, 普通のタブ…」の順。
+ * 固定タブは再起動しても残り配布用 JSON にも入る。普通のタブはセッション限り
+ */
+export interface BrowserTab {
+  /** そのタブで最後に開いていた URL */
+  url: string;
+  /** ページ自身の <title>。Rust が追従して入れる */
+  documentTitle?: string;
+  pinned: boolean;
+  /** 人が付けた名前。空なら documentTitle、それも無ければホスト名を出す */
+  title?: string;
+}
+
+/** 配布用 JSON に入れる固定タブ */
+export interface PinnedTab {
   title: string;
   url: string;
-  /** ページ自身の <title>。Rust が追従して入れる。配布用 JSON には無い */
-  documentTitle?: string;
 }
 
 /** ブラウザのタブ一覧と開いているタブの番号 */
 export interface BrowserTabs {
-  pages: BrowserPage[];
+  tabs: BrowserTab[];
   active: number;
 }
 
@@ -60,7 +71,7 @@ export interface WaigayaProfile {
   version: number;
   slackClientId: string;
   channels: string[];
-  pages: BrowserPage[];
+  pinnedTabs: PinnedTab[];
   layoutMode?: LayoutMode | null;
   display?: Record<string, unknown> | null;
 }
@@ -217,9 +228,8 @@ export type LayoutMode = 'float' | 'split';
 export interface DisplayLayout {
   width: number;
   height: number;
-  browserUrl: string;
-  pages: BrowserPage[];
-  activePage: number;
+  tabs: BrowserTab[];
+  activeTab: number;
   panel: PanelRect;
   layoutMode: LayoutMode;
   splitRatio: number;   // 左ペインの幅の割合（0.1〜0.9）

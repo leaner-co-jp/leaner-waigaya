@@ -6,68 +6,85 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
       body { background: #f3f4f6; border-bottom: 1px solid #d1d5db; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-      .bar { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 6px; box-sizing: border-box; }
+      /* 1段 36px。左からタブ列・＋・余白（ウィンドウ移動）・歯車・レイアウト切替 */
+      .bar { display: flex; align-items: flex-end; gap: 4px; height: 100%; padding: 0 6px; box-sizing: border-box; }
       .spacer { flex: 1; min-width: 40px; height: 100%; }
-      button { border: none; background: transparent; width: 26px; height: 26px; border-radius: 6px; font-size: 14px; cursor: pointer; color: #374151; }
+      button { border: none; background: transparent; width: 26px; height: 26px; border-radius: 6px; font-size: 14px; cursor: pointer; color: #374151; padding: 0; }
       button:hover { background: #e5e7eb; }
-      input { flex: 1; max-width: 640px; height: 26px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 8px; font-size: 12px; outline: none; background: #fff; }
-      input:focus { border-color: #2563eb; }
-      input.error { border-color: #dc2626; }
       button.layout { width: auto; padding: 0 8px; font-size: 11px; border: 1px solid #d1d5db; background: #fff; white-space: nowrap; }
       button.layout:hover { background: #e5e7eb; }
-      /* 文字の大きさ。A− / A+ の間に今の倍率を出し、倍率を押すと等倍に戻る */
-      .zoom { display: flex; align-items: center; height: 26px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; overflow: hidden; }
-      .zoom button { width: 26px; height: 100%; border-radius: 0; font-size: 12px; }
-      .zoom .level { min-width: 40px; height: 100%; padding: 0 2px; font-size: 11px; font-variant-numeric: tabular-nums; color: #374151; }
-      /* ページ切り替え。バーは細い webview なので HTML のドロップダウンははみ出せず、
-         ネイティブメニューが開く素の select を使う */
-      .pages { display: flex; align-items: center; gap: 4px; height: 100%; }
-      .pages .favicon { width: 14px; height: 14px; flex: none; border-radius: 2px; }
-      .pages .favicon.blank { background: #d1d5db; border-radius: 50%; width: 8px; height: 8px; margin: 0 3px; }
-      .pages select { height: 26px; max-width: 220px; min-width: 120px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 4px; font-size: 12px; background: #fff; color: #111827; outline: none; }
-      .pages select:focus { border-color: #2563eb; }
-      .pages input.rename { width: 160px; height: 26px; max-width: none; }
-      .pages button { width: 22px; height: 22px; font-size: 14px; color: #6b7280; }
-      .pages button:disabled { opacity: 0.35; cursor: default; background: transparent; }
-      /* OS の外観がダークのとき */
+      .bar > button, .bar > .layout { margin-bottom: 5px; }
+
+      /* タブ列。固定タブ → 区切り線 → 普通のタブ。下端がバーの下端に着く */
+      .tabs { display: flex; align-items: flex-end; height: 100%; padding-top: 5px; gap: 2px; box-sizing: border-box; overflow: hidden; flex: 0 1 auto; min-width: 0; }
+      .tab { position: relative; display: flex; align-items: center; gap: 6px; height: 30px; min-width: 48px; max-width: 200px; flex: 1 1 0; padding: 0 6px 0 8px; border-radius: 6px 6px 0 0; font-size: 12px; color: #4b5563; background: transparent; cursor: default; overflow: hidden; box-sizing: border-box; }
+      .tab:hover { background: #e5e7eb; }
+      .tab.active { background: #fff; color: #111827; box-shadow: 0 -1px 0 #d1d5db inset, 1px 0 0 #d1d5db inset, -1px 0 0 #d1d5db inset; }
+      .tab.pinned { flex: 0 1 auto; }
+      .tab.drop-target { box-shadow: 2px 0 0 #2563eb inset; }
+      .tab.dragging { opacity: 0.4; }
+      .tab .favicon { width: 14px; height: 14px; flex: none; border-radius: 2px; }
+      .tab .favicon.blank { background: #d1d5db; border-radius: 50%; width: 8px; height: 8px; margin: 0 3px; }
+      .tab .pin { width: 13px; height: 13px; flex: none; fill: currentColor; opacity: 0.7; }
+      .tab .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .tab input.rename { flex: 1; min-width: 0; height: 20px; border: 1px solid #2563eb; border-radius: 4px; padding: 0 4px; font-size: 12px; outline: none; background: #fff; color: #111827; }
+      .tab .close, .tab .more { width: 16px; height: 16px; flex: none; border-radius: 4px; font-size: 12px; line-height: 16px; color: #6b7280; visibility: hidden; }
+      .tab:hover .close, .tab.active .close { visibility: visible; }
+      .tab:hover .more { visibility: visible; }
+      .tab .close:hover, .tab .more:hover { background: #d1d5db; color: #111827; }
+      .tab .more { font-weight: bold; letter-spacing: 1px; }
+      /* ホバーで ⋯ を出すぶんの場所。×と重ならないよう ⋯ は × の左 */
+      .divider { width: 1px; height: 18px; margin: 0 4px 6px; background: #d1d5db; flex: none; }
+      .divider:first-child, .divider:last-child { display: none; }
+      .new-tab { width: 24px; height: 24px; flex: none; font-size: 16px; color: #6b7280; }
+
+      /* ⌘L の URL 欄。バーの外にはみ出せないので、タブ列の場所に一時的に出す */
+      .urlbox { display: flex; align-items: center; flex: 1; height: 100%; padding-bottom: 5px; padding-top: 5px; box-sizing: border-box; gap: 4px; }
+      .urlbox input { flex: 1; max-width: 720px; height: 26px; border: 1px solid #2563eb; border-radius: 6px; padding: 0 8px; font-size: 12px; outline: none; background: #fff; box-sizing: border-box; }
+      .urlbox input.error { border-color: #dc2626; }
+      .urlbox .hint { font-size: 11px; color: #6b7280; white-space: nowrap; }
+      [hidden] { display: none !important; }
+
       @media (prefers-color-scheme: dark) {
         body { background: #1f2937; border-bottom-color: #374151; }
         button { color: #d1d5db; }
         button:hover { background: #374151; }
-        input { background: #111827; border-color: #4b5563; color: #f3f4f6; }
-        input:focus { border-color: #60a5fa; }
-        input.error { border-color: #f87171; }
         button.layout { background: #111827; border-color: #4b5563; }
         button.layout:hover { background: #374151; }
-        .zoom { background: #111827; border-color: #4b5563; }
-        .zoom .level { color: #d1d5db; }
-        .pages .favicon.blank { background: #4b5563; }
-        .pages select { background: #111827; border-color: #4b5563; color: #f3f4f6; }
-        .pages select:focus { border-color: #60a5fa; }
-        .pages button { color: #9ca3af; }
+        .tab { color: #9ca3af; }
+        .tab:hover { background: #374151; }
+        .tab.active { background: #111827; color: #f3f4f6; box-shadow: 0 -1px 0 #4b5563 inset, 1px 0 0 #4b5563 inset, -1px 0 0 #4b5563 inset; }
+        .tab .favicon.blank { background: #4b5563; }
+        .tab input.rename { background: #111827; color: #f3f4f6; border-color: #60a5fa; }
+        .tab .close, .tab .more { color: #9ca3af; }
+        .tab .close:hover, .tab .more:hover { background: #4b5563; color: #f3f4f6; }
+        .divider { background: #4b5563; }
+        .new-tab { color: #9ca3af; }
+        .urlbox input { background: #111827; border-color: #60a5fa; color: #f3f4f6; }
+        .urlbox input.error { border-color: #f87171; }
+        .urlbox .hint { color: #9ca3af; }
       }
     </style>
   </head>
   <body>
     <div class="bar" data-tauri-drag-region>
-      <button id="back" title="戻る">←</button>
-      <button id="forward" title="進む">→</button>
-      <button id="reload" title="再読込">↻</button>
-      <div class="pages">
-        <img id="page-favicon" class="favicon blank" alt="" draggable="false" />
-        <select id="pages" title="ページを切り替え（ダブルクリックで名前を変更）"></select>
-        <button id="add-page" title="ページを追加">＋</button>
-        <button id="close-page" title="このページを一覧から外す">×</button>
+      <template id="tab-template">
+        <div class="tab" role="tab" draggable="true">
+          <svg class="pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 14.5 6.5 12.8 7.2 10.2 9.8 10 13.5 8.5 14 6 11.5 2.5 15 1 13.5 4.5 10 2 7.5 2.5 6 6.2 5.8 8.8 3.2z"/></svg>
+          <img class="favicon blank" alt="" draggable="false" />
+          <span class="label"></span>
+          <button class="more" title="タブのメニュー">⋯</button>
+          <button class="close" title="タブを閉じる">×</button>
+        </div>
+      </template>
+      <div id="tabs" class="tabs"></div>
+      <button id="new-tab" class="new-tab" title="新しいタブ">＋</button>
+      <div id="urlbox" class="urlbox" hidden>
+        <input id="url" type="text" spellcheck="false" placeholder="URL を入力して Enter（Esc で閉じる）" />
+        <span class="hint">Esc で閉じる</span>
       </div>
-      <input id="url" type="text" spellcheck="false" placeholder="https://www.notion.so/..." />
       <div class="spacer" data-tauri-drag-region></div>
-      <div class="zoom" title="文字の大きさ（ブラウザと Slack 表示の両方に効く）">
-        <button id="zoom-out" title="文字を小さく（⌘−）">A−</button>
-        <button id="zoom-level" class="level" title="標準の大きさに戻す（⌘0）">100%</button>
-        <button id="zoom-in" title="文字を大きく（⌘+）">A+</button>
-      </div>
-      <button id="import" class="layout" title="配布された設定 JSON を貼り付けて取り込む">インポート</button>
-      <button id="export" class="layout" title="今の設定を JSON にして配る">エクスポート</button>
+      <button id="settings" title="設定（⌘,）">⚙</button>
       <button id="layout" class="layout" title="レイアウト切替"></button>
     </div>
     <script type="module" src="/src/browser-bar.ts"></script>

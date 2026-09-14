@@ -3,7 +3,7 @@
 //! 1つの `Window` に4つの webview を載せる。Tauri の `unstable` feature が必要。
 //! 設定ファイル由来の `WebviewWindow` には子 webview を追加できないため、ここで手で組む。
 //!
-//! - `browser-bar`  : 上端。アドレスバー（戻る/進む/再読込/URL入力/レイアウト切替）。空いた部分でウィンドウを動かす
+//! - `browser-bar`  : 上端。タブ列（固定タブ → 普通のタブ）・＋・歯車・レイアウト切替。空いた部分でウィンドウを動かす
 //! - `browser-view` : バーの下。外部サイト（Notion など）を表示する素のブラウザ
 //! - `display-view` : Slack メッセージ表示（display.html）
 //! - `drag-surface` : ドラッグ中だけウィンドウ全面に出す透明な受け皿。2ペインでは境目の帯にもなる
@@ -27,7 +27,7 @@ use tauri::{
 };
 
 use crate::storage::{
-    clamp_zoom, BrowserPage, LayoutMode, PanelRect, StorageState, WindowState, ZOOM_STEP,
+    clamp_zoom, BrowserTab, LayoutMode, PanelRect, StorageState, WindowState, ZOOM_STEP,
 };
 
 pub const WINDOW_LABEL: &str = "display";
@@ -36,7 +36,7 @@ pub const BROWSER_BAR_LABEL: &str = "browser-bar";
 pub const DISPLAY_LABEL: &str = "display-view";
 pub const DRAG_SURFACE_LABEL: &str = "drag-surface";
 
-/// アドレスバーの高さ（論理ピクセル）
+/// アドレスバーの高さ（論理ピクセル）。1段で、タブ列とボタンが横に並ぶ
 const BAR_HEIGHT: f64 = 36.0;
 /// 2ペインの境目の帯の幅（当たり判定）。見た目の線は drag-surface 側で中央に細く描く。
 /// 6px だとつかむのが難しかったので広めにしてある
@@ -62,7 +62,8 @@ pub struct DisplayLayout {
     /// （Notion なら「Notion」だけ、など）で覚えているタイトルを潰さないため
     loading: AtomicBool,
     /// ブラウザのタブ。webview は1つだけで、切り替えはそのタブの URL に遷移することで行う
-    /// （あとから足した子 webview は Slack 表示の上に乗ってしまい、重なり順を変える API が無い）
+    /// （あとから足した子 webview は Slack 表示の上に乗ってしまい、重なり順を変える API が無い）。
+    /// 並びは常に「固定タブ…, 普通のタブ…」（`BrowserTabs::pinned_count` が境目）
     tabs: Mutex<BrowserTabs>,
 }
 
@@ -70,8 +71,30 @@ pub struct DisplayLayout {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserTabs {
-    pub pages: Vec<BrowserPage>,
+    pub tabs: Vec<BrowserTab>,
     pub active: usize,
+}
+
+impl BrowserTabs {
+    /// 固定タブの枚数。配列の先頭からこの数だけが固定タブ
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|t| t.pinned).count()
+    }
+    /// `from` の項目を `to` へ動かし、開いているタブが同じものを指し続けるように番号を直す
+    fn relocate(&mut self, from: usize, to: usize) {
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if self.active == from {
+            self.active = to;
+        } else {
+            if self.active > from {
+                self.active -= 1;
+            }
+            if self.active >= to {
+                self.active += 1;
+            }
+        }
+    }
 }
 
 impl DisplayLayout {
@@ -87,8 +110,8 @@ impl DisplayLayout {
             navigating: AtomicBool::new(false),
             loading: AtomicBool::new(false),
             tabs: Mutex::new(BrowserTabs {
-                pages: state.pages,
-                active: state.active_page,
+                tabs: state.tabs,
+                active: state.active_tab,
             }),
         }
     }
@@ -98,7 +121,7 @@ impl DisplayLayout {
     /// 開いているタブの URL。タブ内で遷移したら `set_active_url` で追従させる
     pub fn active_url(&self) -> String {
         let tabs = self.tabs.lock().unwrap();
-        tabs.pages[tabs.active].url.clone()
+        tabs.tabs[tabs.active].url.clone()
     }
     /// 開いているタブの URL を差し替える。変わったときだけ true。
     /// 遷移待ちの間（まだ前のページが映っている）は無視する
@@ -108,10 +131,10 @@ impl DisplayLayout {
         }
         let mut tabs = self.tabs.lock().unwrap();
         let active = tabs.active;
-        if tabs.pages[active].url == url {
+        if tabs.tabs[active].url == url {
             return false;
         }
-        tabs.pages[active].url = url.to_string();
+        tabs.tabs[active].url = url.to_string();
         true
     }
     /// 開いているタブのページタイトルを差し替える。変わったときだけ true。
@@ -123,16 +146,11 @@ impl DisplayLayout {
         }
         let mut tabs = self.tabs.lock().unwrap();
         let active = tabs.active;
-        if tabs.pages[active].document_title == title {
+        if tabs.tabs[active].document_title == title {
             return false;
         }
-        tabs.pages[active].document_title = title.to_string();
+        tabs.tabs[active].document_title = title.to_string();
         true
-    }
-    fn set_tabs(&self, pages: Vec<BrowserPage>, active: usize) {
-        let mut tabs = self.tabs.lock().unwrap();
-        tabs.pages = pages;
-        tabs.active = active;
     }
     pub fn mode(&self) -> LayoutMode {
         *self.mode.lock().unwrap()
@@ -171,9 +189,8 @@ impl DisplayLayout {
         state.split_ratio = self.split_ratio();
         state.zoom = self.zoom();
         let tabs = self.tabs();
-        state.pages = tabs.pages;
-        state.active_page = tabs.active;
-        state.browser_url = state.pages[state.active_page].url.clone();
+        state.tabs = tabs.tabs;
+        state.active_tab = tabs.active;
     }
 }
 
@@ -335,7 +352,7 @@ pub fn create(app: &tauri::App) -> tauri::Result<()> {
         state.width,
         state.height,
         state.layout_mode,
-        state.browser_url,
+        state.tabs.get(state.active_tab).map(|t| t.url.as_str()).unwrap_or(""),
         state.panel,
         state.split_ratio,
         state.zoom
@@ -511,19 +528,28 @@ pub fn navigate_browser(app: &AppHandle, storage: &StorageState, url: &str) -> R
     Ok(parsed.to_string())
 }
 
-/// タブ一覧を丸ごと差し替えて先頭（または指定番号）を開く。設定のインポートから呼ぶ
-pub fn replace_browser_tabs(app: &AppHandle, pages: Vec<BrowserPage>, active: usize) -> Result<(), String> {
-    let mut pages: Vec<BrowserPage> = pages.into_iter().filter(|p| !p.url.trim().is_empty()).collect();
-    if pages.is_empty() {
-        return Err("ページが1つもありません".into());
+/// 固定タブを丸ごと差し替えて保存し、先頭を開く。設定のインポートから呼ぶ。
+/// 普通のタブは閉じない（配られるのは「覚えておく URL」で、今見ているものは別）
+pub fn replace_pinned_tabs(app: &AppHandle, pinned: Vec<(String, String)>) -> Result<(), String> {
+    let mut new_tabs = Vec::new();
+    for (title, url) in pinned {
+        if url.trim().is_empty() {
+            continue;
+        }
+        new_tabs.push(BrowserTab::pinned(normalize_browser_url(&url)?.to_string(), title.trim()));
     }
-    for page in &mut pages {
-        page.url = normalize_browser_url(&page.url)?.to_string();
-        page.document_title.clear();
+    if new_tabs.is_empty() {
+        return Err("固定タブが1つもありません".into());
     }
-    let active = active.min(pages.len() - 1);
     let layout = app.state::<DisplayLayout>();
-    layout.set_tabs(pages, active);
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        let pinned_count = tabs.pinned_count();
+        let normal: Vec<BrowserTab> = tabs.tabs.drain(pinned_count..).collect();
+        tabs.tabs = new_tabs;
+        tabs.tabs.extend(normal);
+        tabs.active = 0;
+    }
     open_active_tab(app, &layout)
 }
 
@@ -559,7 +585,7 @@ pub fn select_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
     let layout = app.state::<DisplayLayout>();
     {
         let mut tabs = layout.tabs.lock().unwrap();
-        if index >= tabs.pages.len() {
+        if index >= tabs.tabs.len() {
             return Err("そのタブはありません".into());
         }
         if tabs.active == index {
@@ -577,31 +603,38 @@ pub fn add_browser_tab(url: Option<String>, app: AppHandle) -> Result<(), String
     let layout = app.state::<DisplayLayout>();
     {
         let mut tabs = layout.tabs.lock().unwrap();
-        tabs.pages.push(BrowserPage {
-            title: String::new(),
-            url: url.to_string(),
-            document_title: String::new(),
-        });
-        tabs.active = tabs.pages.len() - 1;
+        tabs.tabs.push(BrowserTab::new(url.to_string()));
+        tabs.active = tabs.tabs.len() - 1;
     }
     open_active_tab(&app, &layout)
 }
 
-/// タブを閉じる。最後の1つは閉じられない
+/// 保存してタブ列に知らせる（遷移は伴わない変更のとき）
+fn notify_tabs(app: &AppHandle, layout: &DisplayLayout) -> Result<(), String> {
+    save_layout(&app.state::<StorageState>(), layout)?;
+    let _ = app.emit("browser-tabs-changed", layout.tabs());
+    Ok(())
+}
+
+/// タブを閉じる。固定タブは閉じられない。開いていたタブを閉じたら隣の普通のタブ、
+/// 普通のタブが無くなれば先頭の固定タブを開く
 #[tauri::command]
 pub fn close_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
     let layout = app.state::<DisplayLayout>();
     let switched = {
         let mut tabs = layout.tabs.lock().unwrap();
-        if index >= tabs.pages.len() {
-            return Err("そのタブはありません".into());
+        let tab = tabs.tabs.get(index).ok_or("そのタブはありません")?;
+        if tab.pinned {
+            return Err("固定タブは閉じられません。先に固定を解除してください".into());
         }
-        if tabs.pages.len() == 1 {
+        if tabs.tabs.len() == 1 {
             return Err("最後のタブは閉じられません".into());
         }
-        tabs.pages.remove(index);
+        tabs.tabs.remove(index);
         if tabs.active == index {
-            tabs.active = index.min(tabs.pages.len() - 1);
+            let pinned_count = tabs.pinned_count();
+            let last = tabs.tabs.len() - 1;
+            tabs.active = if index <= last { index } else if last >= pinned_count { last } else { 0 };
             true
         } else {
             if tabs.active > index {
@@ -613,30 +646,79 @@ pub fn close_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
     if switched {
         open_active_tab(&app, &layout)
     } else {
-        save_layout(&app.state::<StorageState>(), &layout)?;
-        let _ = app.emit("browser-tabs-changed", layout.tabs());
-        Ok(())
+        notify_tabs(&app, &layout)
     }
+}
+
+/// タブを固定する / 解除する。固定すると固定タブ群の末尾へ、解除すると普通のタブ群の先頭へ動く
+#[tauri::command]
+pub fn pin_browser_tab(index: usize, pinned: bool, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        let tab = tabs.tabs.get_mut(index).ok_or("そのタブはありません")?;
+        if tab.pinned == pinned {
+            return Ok(());
+        }
+        tab.pinned = pinned;
+        // 固定: 固定群の末尾（自分を除いた固定タブの数）。解除: 普通群の先頭（自分を除いた固定タブの数）
+        let boundary = tabs.tabs.iter().enumerate().filter(|(i, t)| *i != index && t.pinned).count();
+        tabs.relocate(index, boundary);
+    }
+    notify_tabs(&app, &layout)
+}
+
+/// タブに人が付けた名前を入れる。空にすればページの `<title>` に戻る
+#[tauri::command]
+pub fn rename_browser_tab(index: usize, title: String, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        let tab = tabs.tabs.get_mut(index).ok_or("そのタブはありません")?;
+        tab.title = title.trim().to_string();
+    }
+    notify_tabs(&app, &layout)
+}
+
+/// タブの並びを変える（from の項目を to の位置へ）。固定タブ群と普通のタブ群をまたぐ移動は不可
+#[tauri::command]
+pub fn move_browser_tab(from: usize, to: usize, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if from >= tabs.tabs.len() || to >= tabs.tabs.len() {
+            return Err("そのタブはありません".into());
+        }
+        if from == to {
+            return Ok(());
+        }
+        let pinned_count = tabs.pinned_count();
+        if (from < pinned_count) != (to < pinned_count) {
+            return Err("固定タブと普通のタブはまたいで並べ替えられません".into());
+        }
+        tabs.relocate(from, to);
+    }
+    notify_tabs(&app, &layout)
+}
+
+/// タブの URL をクリップボードに入れる
+#[tauri::command]
+pub fn copy_browser_tab_url(index: usize, app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let url = app
+        .state::<DisplayLayout>()
+        .tabs()
+        .tabs
+        .get(index)
+        .map(|t| t.url.clone())
+        .ok_or("そのタブはありません")?;
+    app.clipboard().write_text(url).map_err(|e| format!("コピーに失敗: {}", e))
 }
 
 /// タブに出す favicon を data URL で返す（オリジンごとにキャッシュ）。無ければ null
 #[tauri::command]
 pub async fn get_favicon(url: String, cache: State<'_, crate::favicon::FaviconCache>) -> Result<Option<String>, String> {
     Ok(cache.get(&url).await)
-}
-
-/// タブの見出しを変える（設定 JSON の title と同じもの）
-#[tauri::command]
-pub fn rename_browser_tab(index: usize, title: String, app: AppHandle) -> Result<(), String> {
-    let layout = app.state::<DisplayLayout>();
-    {
-        let mut tabs = layout.tabs.lock().unwrap();
-        let page = tabs.pages.get_mut(index).ok_or("そのタブはありません")?;
-        page.title = title.trim().to_string();
-    }
-    save_layout(&app.state::<StorageState>(), &layout)?;
-    let _ = app.emit("browser-tabs-changed", layout.tabs());
-    Ok(())
 }
 
 #[tauri::command]

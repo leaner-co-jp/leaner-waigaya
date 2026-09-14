@@ -16,6 +16,12 @@ const MENU_LOG: &str = "open-log";
 const MENU_ZOOM_IN: &str = "zoom-in";
 const MENU_ZOOM_OUT: &str = "zoom-out";
 const MENU_ZOOM_RESET: &str = "zoom-reset";
+const MENU_IMPORT: &str = "profile-import";
+const MENU_EXPORT: &str = "profile-export";
+const MENU_BACK: &str = "browser-back";
+const MENU_FORWARD: &str = "browser-forward";
+const MENU_RELOAD: &str = "browser-reload";
+const MENU_OPEN_URL: &str = "browser-open-url";
 
 fn show_or_create(
     app: &AppHandle,
@@ -86,11 +92,16 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let log = MenuItemBuilder::with_id(MENU_LOG, "ログを表示")
         .accelerator("CmdOrCtrl+Shift+L")
         .build(app)?;
+    // 配布用の設定 JSON の受け渡し（profile ウィンドウ）。アドレスバーには置かない
+    let import = MenuItemBuilder::with_id(MENU_IMPORT, "設定をインポート...").build(app)?;
+    let export = MenuItemBuilder::with_id(MENU_EXPORT, "設定をエクスポート...").build(app)?;
 
     let app_menu = SubmenuBuilder::new(app, "Leaner Waigaya")
         .about(None)
         .separator()
         .item(&settings)
+        .item(&import)
+        .item(&export)
         .separator()
         .services()
         .separator()
@@ -119,7 +130,25 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let zoom_reset = MenuItemBuilder::with_id(MENU_ZOOM_RESET, "文字を標準の大きさに")
         .accelerator("CmdOrCtrl+0")
         .build(app)?;
+    // ブラウザの操作。バーからは外したのでここが入口（⌘L の URL 欄はバーに出る）
+    let back = MenuItemBuilder::with_id(MENU_BACK, "戻る")
+        .accelerator("CmdOrCtrl+[")
+        .build(app)?;
+    let forward = MenuItemBuilder::with_id(MENU_FORWARD, "進む")
+        .accelerator("CmdOrCtrl+]")
+        .build(app)?;
+    let reload = MenuItemBuilder::with_id(MENU_RELOAD, "再読み込み")
+        .accelerator("CmdOrCtrl+R")
+        .build(app)?;
+    let open_url = MenuItemBuilder::with_id(MENU_OPEN_URL, "URL を開く...")
+        .accelerator("CmdOrCtrl+L")
+        .build(app)?;
     let view_menu = SubmenuBuilder::new(app, "表示")
+        .item(&back)
+        .item(&forward)
+        .item(&reload)
+        .item(&open_url)
+        .separator()
         .item(&zoom_in)
         .item(&zoom_out)
         .item(&zoom_reset)
@@ -135,9 +164,25 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 pub fn on_menu_event(app: &AppHandle, id: &str) {
+    // アドレスバーのタブメニュー（browser_menu）の項目もここに届く
+    if let Some(result) = crate::browser_menu::handle(app, id) {
+        if let Err(e) = result {
+            log::warn!("タブメニュー操作に失敗 ({}): {}", id, e);
+        }
+        return;
+    }
     let result = match id {
         MENU_SETTINGS => open_settings(app),
         MENU_LOG => open_log(app),
+        MENU_IMPORT => open_profile(app, "import"),
+        MENU_EXPORT => open_profile(app, "export"),
+        MENU_BACK => crate::display_window::browser_history("back".into(), app.clone()),
+        MENU_FORWARD => crate::display_window::browser_history("forward".into(), app.clone()),
+        MENU_RELOAD => crate::display_window::browser_history("reload".into(), app.clone()),
+        // URL 欄はバーの中に出す（バーの webview は細く、外にはみ出せない）
+        MENU_OPEN_URL => app
+            .emit_to(crate::display_window::BROWSER_BAR_LABEL, "browser-open-url", ())
+            .map_err(|e| e.to_string()),
         MENU_ZOOM_IN => step_zoom(app, "in"),
         MENU_ZOOM_OUT => step_zoom(app, "out"),
         MENU_ZOOM_RESET => step_zoom(app, "reset"),

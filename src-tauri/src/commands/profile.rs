@@ -1,7 +1,7 @@
 //! 配布用の設定 JSON（プロファイル）。
 //!
-//! 管理者が1つの JSON を配り、利用者が設定画面に貼るだけで Client ID・監視チャンネル・
-//! ブラウザで開くページ・レイアウト・表示設定が揃うようにする。ローカルの保存ファイル
+//! 管理者が1つの JSON を配り、利用者が貼るだけで Client ID・監視チャンネル・
+//! ブラウザの固定タブ・レイアウト・表示設定が揃うようにする。ローカルの保存ファイル
 //! （`slack-config.json` / `window-state.json`）をそのまま出すのではなく、人に渡してよい
 //! 項目だけを抜いた別の型にしている。トークンやパネル位置のような端末ごとの状態は含めない。
 //! 表示設定は文字の大きさの倍率（`display.zoom`）だけで、`window-state.json` に入る。
@@ -9,7 +9,7 @@
 
 use crate::display_window;
 use crate::slack_client::SlackClientState;
-use crate::storage::{clamp_zoom, BrowserPage, LayoutMode, StorageState};
+use crate::storage::{clamp_zoom, LayoutMode, StorageState};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
@@ -26,15 +26,25 @@ pub struct WaigayaProfile {
     /// 監視チャンネルの ID 一覧（C0123... 形式）
     #[serde(default)]
     pub channels: Vec<String>,
-    /// ブラウザのタブ。インポートすると今のタブを丸ごと置き換え、先頭を開く
-    #[serde(default)]
-    pub pages: Vec<BrowserPage>,
+    /// 固定タブ。インポートすると今の固定タブを丸ごと置き換えて先頭を開く（普通のタブは残す）。
+    /// 旧名の `bookmarks` / `pages` も同じものとして読む
+    #[serde(default, alias = "bookmarks", alias = "pages")]
+    pub pinned_tabs: Vec<PinnedTab>,
     /// 省略時は今のレイアウトを変えない
     #[serde(default)]
     pub layout_mode: Option<LayoutMode>,
     /// 表示設定。省略時は変えない
     #[serde(default)]
     pub display: Option<DisplayProfile>,
+}
+
+/// 配布用 JSON に入れる固定タブ。`title` は人が付けた名前で、空ならページの `<title>` かホスト名で出す
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedTab {
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
 }
 
 /// 表示設定。`zoom` が倍率（1.0 が等倍）。`font_size` は旧形式の Slack 表示の文字サイズ（px）で、
@@ -91,16 +101,11 @@ pub async fn export_profile(
         version: PROFILE_VERSION,
         slack_client_id: crate::oauth::resolve_client_id(&config.client_id),
         channels: config.channels.clone(),
-        // 人が付けた名前が無ければページ自身のタイトルを name として固定する。
-        // 受け取った側は開く前から一覧に名前が出て、開いた後もその名前のままになる
-        pages: state
-            .pages
+        pinned_tabs: state
+            .tabs
             .iter()
-            .map(|p| BrowserPage {
-                title: if p.title.is_empty() { p.document_title.clone() } else { p.title.clone() },
-                url: p.url.clone(),
-                document_title: String::new(),
-            })
+            .filter(|t| t.pinned)
+            .map(|t| PinnedTab { title: t.title.clone(), url: t.url.clone() })
             .collect(),
         layout_mode: Some(state.layout_mode),
         display: Some(DisplayProfile { zoom: Some(clamp_zoom(state.zoom)), font_size: None }),
@@ -137,9 +142,9 @@ pub async fn import_profile(
             )));
         }
     }
-    for page in &profile.pages {
-        if let Err(e) = display_window::normalize_browser_url(&page.url) {
-            return Ok(ProfileImportResult::fail(format!("ページ「{}」: {}", page.title, e)));
+    for t in &profile.pinned_tabs {
+        if let Err(e) = display_window::normalize_browser_url(&t.url) {
+            return Ok(ProfileImportResult::fail(format!("固定タブ「{}」: {}", t.title, e)));
         }
     }
 
@@ -166,12 +171,13 @@ pub async fn import_profile(
         let _ = app_handle.emit("channel-updated", &name);
     }
 
-    // ブラウザのタブ。丸ごと差し替えて先頭を開く
-    if !profile.pages.is_empty() {
-        if let Err(e) = display_window::replace_browser_tabs(&app_handle, profile.pages.clone(), 0) {
+    // 固定タブ。丸ごと差し替えて先頭を開く
+    if !profile.pinned_tabs.is_empty() {
+        let tabs = profile.pinned_tabs.iter().map(|t| (t.title.clone(), t.url.clone())).collect();
+        if let Err(e) = display_window::replace_pinned_tabs(&app_handle, tabs) {
             return Ok(ProfileImportResult::fail(e));
         }
-        applied.push(format!("ページ {} 件", profile.pages.len()));
+        applied.push(format!("固定タブ {} 件", profile.pinned_tabs.len()));
     }
 
     // レイアウト

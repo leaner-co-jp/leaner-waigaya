@@ -1,5 +1,6 @@
 mod app_log;
 mod aux_windows;
+mod browser_menu;
 mod commands;
 mod display_window;
 mod favicon;
@@ -16,6 +17,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // アプリデータディレクトリの初期化
@@ -63,7 +65,11 @@ pub fn run() {
             display_window::select_browser_tab,
             display_window::add_browser_tab,
             display_window::close_browser_tab,
+            display_window::pin_browser_tab,
             display_window::rename_browser_tab,
+            display_window::move_browser_tab,
+            display_window::copy_browser_tab_url,
+            browser_menu::popup_tab_menu,
             display_window::get_favicon,
             display_window::browser_history,
             display_window::set_cursor,
