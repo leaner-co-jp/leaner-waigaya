@@ -67,7 +67,7 @@ export const ImportDialog: React.FC<{
       <textarea
         value={json}
         onChange={(e) => setJson(e.target.value)}
-        placeholder={'{ "version": 1, "slackClientId": "...", "channels": ["C0123ABC"], "pinnedTabs": [{ "title": "Notion", "url": "https://www.notion.so/..." }] }'}
+        placeholder={'{ "version": 1, "slackClientId": "...", "channels": ["C0123ABC"], "pinnedTabs": [{ "title": "Notion", "url": "https://www.notion.so/...", "group": "定例" }] }'}
         rows={10}
         spellCheck={false}
         autoFocus

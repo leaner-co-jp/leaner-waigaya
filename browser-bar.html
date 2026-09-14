@@ -6,7 +6,7 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
       body { background: #f3f4f6; border-bottom: 1px solid #d1d5db; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-      /* 1段 36px。左からタブ列・＋・余白（ウィンドウ移動）・歯車・レイアウト切替 */
+      /* 1段 36px。左からグループボタン・タブ列・＋・余白（ウィンドウ移動）・インポート・エクスポート・レイアウト切替 */
       .bar { display: flex; align-items: flex-end; gap: 4px; height: 100%; padding: 0 6px; box-sizing: border-box; }
       .spacer { flex: 1; min-width: 40px; height: 100%; }
       button { border: none; background: transparent; width: 26px; height: 26px; border-radius: 6px; font-size: 14px; cursor: pointer; color: #374151; padding: 0; }
@@ -14,6 +14,20 @@
       button.layout { width: auto; padding: 0 8px; font-size: 11px; border: 1px solid #d1d5db; background: #fff; white-space: nowrap; }
       button.layout:hover { background: #e5e7eb; }
       .bar > button, .bar > .layout { margin-bottom: 5px; }
+
+      /* 左端のグループボタン。今見せているグループの名前を出し、クリックでネイティブメニュー */
+      .group { display: flex; align-items: center; gap: 5px; height: 26px; margin-bottom: 5px; padding: 0 8px 0 7px; border-radius: 6px; border: 1px solid #d1d5db; background: #fff; font-size: 12px; font-weight: 500; color: #111827; white-space: nowrap; flex: none; cursor: default; max-width: 220px; }
+      .group:hover { background: #e5e7eb; }
+      .group.ungrouped { color: #6b7280; font-weight: 400; }
+      .group svg { flex: none; }
+      .group .icon-ungrouped { display: none; }
+      .group.ungrouped .icon-group { display: none; }
+      .group.ungrouped .icon-ungrouped { display: inline; }
+      .group .icon { color: #374151; }
+      .group .caret { color: #6b7280; }
+      .group .name { overflow: hidden; text-overflow: ellipsis; }
+      .group input.rename { width: 140px; height: 20px; border: 1px solid #2563eb; border-radius: 4px; padding: 0 4px; font-size: 12px; font-weight: 400; outline: none; background: #fff; color: #111827; }
+      .group-divider { width: 1px; height: 18px; margin: 0 2px 6px; background: #d1d5db; flex: none; }
 
       /* タブ列。固定タブ → 区切り線 → 普通のタブ。下端がバーの下端に着く */
       .tabs { display: flex; align-items: flex-end; height: 100%; padding-top: 5px; gap: 2px; box-sizing: border-box; overflow: hidden; flex: 0 1 auto; min-width: 0; }
@@ -51,6 +65,13 @@
         button:hover { background: #374151; }
         button.layout { background: #111827; border-color: #4b5563; }
         button.layout:hover { background: #374151; }
+        .group { background: #111827; border-color: #4b5563; color: #f3f4f6; }
+        .group:hover { background: #374151; }
+        .group.ungrouped { color: #9ca3af; }
+        .group .icon { color: #d1d5db; }
+        .group .caret { color: #9ca3af; }
+        .group input.rename { background: #111827; color: #f3f4f6; border-color: #60a5fa; }
+        .group-divider { background: #4b5563; }
         .tab { color: #9ca3af; }
         .tab:hover { background: #374151; }
         .tab.active { background: #111827; color: #f3f4f6; box-shadow: 0 -1px 0 #4b5563 inset, 1px 0 0 #4b5563 inset, -1px 0 0 #4b5563 inset; }
@@ -77,6 +98,15 @@
           <button class="close" title="タブを閉じる">×</button>
         </div>
       </template>
+      <div id="group" class="group ungrouped" title="タブグループを切り替える">
+        <svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+          <g class="icon-group"><rect x="2" y="5" width="12" height="9" rx="1.5"/><path d="M5.5 5V3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V5"/><path d="M2 8.5h12"/></g>
+          <g class="icon-ungrouped"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></g>
+        </svg>
+        <span class="name">グループ化されていないタブ</span>
+        <svg class="caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5"/></svg>
+      </div>
+      <div id="group-divider" class="group-divider"></div>
       <div id="tabs" class="tabs"></div>
       <button id="new-tab" class="new-tab" title="新しいタブ">＋</button>
       <div id="urlbox" class="urlbox" hidden>
@@ -84,7 +114,8 @@
         <span class="hint">Esc で閉じる</span>
       </div>
       <div class="spacer" data-tauri-drag-region></div>
-      <button id="settings" title="設定（⌘,）">⚙</button>
+      <button id="import" class="layout" title="配布された設定 JSON を貼り付けて取り込む">インポート</button>
+      <button id="export" class="layout" title="今の設定を JSON にして配る">エクスポート</button>
       <button id="layout" class="layout" title="レイアウト切替"></button>
     </div>
     <script type="module" src="/src/browser-bar.ts"></script>

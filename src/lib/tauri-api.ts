@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import {
   SlackConfig, SlackConnectionResult, ConfigSaveResult, ConfigLoadResult,
   SlackMessage, ChannelListResult, ChannelActionResult, SlackChannel,
-  EmojiListResult, SlackReactionEvent, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult, BrowserTabs,
+  EmojiListResult, SlackReactionEvent, DisplayLayout, PanelRect, DragStart, LayoutMode, OAuthInfo, ProfileImportResult, BrowserTabs, GroupPrompt,
   SessionStatus, AppLogEntry, MessageImagesReady
 } from './types';
 
@@ -207,6 +207,27 @@ export const tauriAPI = {
   /** タブのコンテキストメニュー（ネイティブ）をバー内の座標に開く */
   popupTabMenu: (index: number, x: number, y: number): Promise<void> =>
     invoke('popup_tab_menu', { index, x, y }),
+  // タブグループ
+  /** グループを切り替える。null で「グループ化されていないタブ」 */
+  selectTabGroup: (group: string | null): Promise<void> =>
+    invoke('select_tab_group', { group }),
+  /** 新しいグループ。fromVisible なら今見せているタブを丸ごと入れる。tab を渡すとそのタブだけを入れる */
+  createTabGroup: (name: string, fromVisible: boolean, tab: number | null = null): Promise<void> =>
+    invoke('create_tab_group', { name, fromVisible, tab }),
+  renameTabGroup: (group: string, name: string): Promise<void> =>
+    invoke('rename_tab_group', { group, name }),
+  /** グループ切替メニュー（ネイティブ）をバー内の座標に開く */
+  popupGroupMenu: (x: number, y: number): Promise<void> =>
+    invoke('popup_group_menu', { x, y }),
+  /** メニューからのグループ名の入力依頼。入力欄はバー側が出す */
+  onBrowserGroupPrompt: (callback: (prompt: GroupPrompt) => void): (() => void) => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    listen<GroupPrompt>('browser-group-prompt', (event) => {
+      callback(event.payload);
+    }).then(fn => { if (cancelled) { fn(); } else { unlisten = fn; } });
+    return () => { cancelled = true; if (unlisten) unlisten(); };
+  },
   /** メニューの「名前を変更…」。payload はタブの番号で、入力欄はバー側が出す */
   onBrowserTabRename: (callback: (index: number) => void): (() => void) => {
     let unlisten: (() => void) | null = null;

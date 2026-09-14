@@ -1,19 +1,26 @@
 /**
  * ブラウザペインのアドレスバー（1段 36px）。
- * 左からタブ列（固定タブ → 区切り線 → 普通のタブ）・＋・余白・歯車・レイアウト切替。
+ * 左からグループボタン・タブ列（固定タブ → 区切り線 → 普通のタブ）・＋・余白・インポート・エクスポート・レイアウト切替。
+ * 設定を開く歯車は Slack 表示パネルの見出しにあるので、バーには置かない。
+ * タブ列に出すのは今見せているグループ（`activeGroup`。null なら「グループ化されていないタブ」）のタブだけで、
+ * Rust に渡す番号は全体の中の番号のまま（`dataset.index`）。グループの一覧と切り替えはネイティブメニュー。
  * 戻る/進む/再読込・文字の大きさ・インポート/エクスポートはメニューバーにあり、ここには置かない。
  * URL 欄は常時は出さず、⌘L（メニュー「表示 > URL を開く…」）でタブ列の場所に一時的に出す。
  * バーの webview は細く、外にはみ出す UI（ドロップダウン）は Rust のネイティブメニューに任せる。
  */
 import { tauriAPI } from './lib/tauri-api';
-import { BrowserTab, BrowserTabs, LayoutMode } from './lib/types';
+import { BrowserTab, BrowserTabs, GroupPrompt, LayoutMode } from './lib/types';
 
 const tabsEl = document.getElementById('tabs') as HTMLDivElement;
+const groupEl = document.getElementById('group') as HTMLDivElement;
+const groupNameEl = groupEl.querySelector('.name') as HTMLSpanElement;
+const groupDividerEl = document.getElementById('group-divider') as HTMLDivElement;
 const tabTemplate = document.getElementById('tab-template') as HTMLTemplateElement;
 const newTabButton = document.getElementById('new-tab') as HTMLButtonElement;
 const urlbox = document.getElementById('urlbox') as HTMLDivElement;
 const urlInput = document.getElementById('url') as HTMLInputElement;
-const settingsButton = document.getElementById('settings') as HTMLButtonElement;
+const importButton = document.getElementById('import') as HTMLButtonElement;
+const exportButton = document.getElementById('export') as HTMLButtonElement;
 const layoutButton = document.getElementById('layout') as HTMLButtonElement;
 
 const logError = (what: string) => (e: unknown) => console.error(`${what}:`, e);
@@ -23,7 +30,12 @@ tauriAPI
   .getDisplayLayout()
   .then((layout) => {
     showLayout(layout.layoutMode);
-    showTabs({ tabs: layout.tabs, active: layout.activeTab });
+    showTabs({
+      tabs: layout.tabs,
+      active: layout.activeTab,
+      groups: layout.groups ?? [],
+      activeGroup: layout.activeGroup ?? null,
+    });
   })
   .catch(() => {});
 
@@ -44,8 +56,12 @@ layoutButton.addEventListener('click', () => {
   tauriAPI.setLayoutMode(next).catch(logError('レイアウト切替に失敗'));
 });
 tauriAPI.onLayoutChanged(showLayout);
-settingsButton.addEventListener('click', () => {
-  tauriAPI.openSettingsWindow().catch(logError('設定画面を開けません'));
+// 設定のインポート / エクスポート。どちらも専用の小ウィンドウ（profile.html）でダイアログを出す。メニューバーからも開ける
+importButton.addEventListener('click', () => {
+  tauriAPI.openProfileWindow('import').catch(logError('インポート画面を開けません'));
+});
+exportButton.addEventListener('click', () => {
+  tauriAPI.openProfileWindow('export').catch(logError('エクスポート画面を開けません'));
 });
 
 // ---------------------------------------------------------------------------
@@ -98,7 +114,7 @@ function showFavicon(img: HTMLImageElement, url: string) {
     .catch(() => favicons.set(origin, null));
 }
 
-let currentTabs: BrowserTabs = { tabs: [], active: 0 };
+let currentTabs: BrowserTabs = { tabs: [], active: 0, groups: [], activeGroup: null };
 // 名前を変更中のタブ。描き直しても入力欄が消えないように覚えておく
 let renaming: number | null = null;
 
@@ -108,11 +124,16 @@ function openTabMenu(index: number, x: number, y: number) {
 
 function showTabs(tabs: BrowserTabs) {
   currentTabs = tabs;
+  showGroup(tabs);
   tabsEl.textContent = '';
-  const pinnedCount = tabs.tabs.filter((t) => t.pinned).length;
-  tabs.tabs.forEach((tab, index) => {
+  // 見せているグループのタブだけ。番号は全体の中の番号のまま持つ
+  const visible = tabs.tabs
+    .map((tab, index) => ({ tab, index }))
+    .filter(({ tab }) => (tab.group ?? null) === tabs.activeGroup);
+  const pinnedCount = visible.filter(({ tab }) => tab.pinned).length;
+  visible.forEach(({ tab, index }, i) => {
     // 固定タブ群と普通のタブ群の境目に区切り線
-    if (index === pinnedCount && pinnedCount > 0 && index < tabs.tabs.length) {
+    if (i === pinnedCount && pinnedCount > 0) {
       const divider = document.createElement('div');
       divider.className = 'divider';
       tabsEl.appendChild(divider);
@@ -120,6 +141,73 @@ function showTabs(tabs: BrowserTabs) {
     tabsEl.appendChild(buildTab(tab, index, tabs));
   });
 }
+
+// ---------------------------------------------------------------------------
+// グループボタン。名前を出し、クリックでネイティブメニュー。名前の入力もここに出す
+// ---------------------------------------------------------------------------
+
+// 名前を入力中の依頼。描き直しても入力欄が消えないように覚えておく
+let groupPrompt: GroupPrompt | null = null;
+
+function showGroup(tabs: BrowserTabs) {
+  const group = tabs.groups.find((g) => g.id === tabs.activeGroup) ?? null;
+  groupEl.classList.toggle('ungrouped', !group);
+  const input = groupEl.querySelector('input.rename');
+  if (input) input.replaceWith(groupNameEl);
+  groupNameEl.textContent = group ? group.name : 'グループ化されていないタブ';
+  if (groupPrompt) startGroupPrompt(groupPrompt);
+}
+
+groupEl.addEventListener('mousedown', (e) => e.stopPropagation());
+groupEl.addEventListener('click', () => {
+  if (groupPrompt) return;
+  const rect = groupEl.getBoundingClientRect();
+  tauriAPI.popupGroupMenu(rect.left, rect.bottom).catch(logError('グループメニューを開けません'));
+});
+
+function startGroupPrompt(prompt: GroupPrompt) {
+  const input = document.createElement('input');
+  input.className = 'rename';
+  input.type = 'text';
+  input.spellcheck = false;
+  const renaming = prompt.kind === 'rename' ? currentTabs.groups.find((g) => g.id === prompt.group) : null;
+  input.value = renaming?.name ?? '';
+  input.placeholder = 'グループの名前';
+  groupNameEl.replaceWith(input);
+
+  let done = false;
+  const finish = (commit: boolean) => {
+    if (done) return;
+    done = true;
+    groupPrompt = null;
+    const name = input.value.trim();
+    if (commit && name) {
+      const run =
+        prompt.kind === 'rename' && prompt.group
+          ? tauriAPI.renameTabGroup(prompt.group, name)
+          : tauriAPI.createTabGroup(name, prompt.kind === 'new-from-visible', prompt.kind === 'new-for-tab' ? prompt.tab ?? null : null);
+      run.catch(logError('グループの操作に失敗'));
+    }
+    showTabs(currentTabs);
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('mousedown', (e) => e.stopPropagation());
+  input.addEventListener('click', (e) => e.stopPropagation());
+  requestAnimationFrame(() => {
+    input.focus();
+    input.select();
+  });
+}
+
+tauriAPI.onBrowserGroupPrompt((prompt) => {
+  groupPrompt = prompt;
+  showTabs(currentTabs);
+});
 
 function buildTab(tab: BrowserTab, index: number, tabs: BrowserTabs): HTMLElement {
   const el = (tabTemplate.content.firstElementChild as HTMLElement).cloneNode(true) as HTMLElement;
@@ -275,7 +363,7 @@ newTabButton.addEventListener('click', () => {
 });
 tauriAPI.onBrowserTabsChanged((tabs) => {
   // 名前を変更している最中に <title> の追従などで描き直すと入力が飛ぶので、確定後にまとめて描く
-  if (renaming !== null) {
+  if (renaming !== null || groupPrompt !== null) {
     currentTabs = tabs;
     return;
   }
@@ -292,6 +380,8 @@ function openUrlBox() {
   urlInput.classList.remove('error');
   tabsEl.hidden = true;
   newTabButton.hidden = true;
+  groupEl.hidden = true;
+  groupDividerEl.hidden = true;
   urlbox.hidden = false;
   urlInput.focus();
   urlInput.select();
@@ -300,6 +390,7 @@ function closeUrlBox() {
   urlbox.hidden = true;
   tabsEl.hidden = false;
   newTabButton.hidden = false;
+  groupEl.hidden = false;
   urlInput.blur();
 }
 async function navigate() {

@@ -27,7 +27,7 @@ use tauri::{
 };
 
 use crate::storage::{
-    clamp_zoom, BrowserTab, LayoutMode, PanelRect, StorageState, WindowState, ZOOM_STEP,
+    clamp_zoom, BrowserTab, LayoutMode, PanelRect, StorageState, TabGroup, WindowState, ZOOM_STEP,
 };
 
 pub const WINDOW_LABEL: &str = "display";
@@ -67,18 +67,63 @@ pub struct DisplayLayout {
     tabs: Mutex<BrowserTabs>,
 }
 
-/// ブラウザのタブ一覧と、今開いているタブの番号
+/// ブラウザのタブ一覧と、今開いているタブの番号、タブグループと見せているグループ。
+/// `tabs` は全グループぶんで、バーは `group == active_group` のタブだけを描く（番号は全体の中の番号）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserTabs {
     pub tabs: Vec<BrowserTab>,
     pub active: usize,
+    pub groups: Vec<TabGroup>,
+    pub active_group: Option<String>,
 }
 
 impl BrowserTabs {
     /// 固定タブの枚数。配列の先頭からこの数だけが固定タブ
     fn pinned_count(&self) -> usize {
         self.tabs.iter().take_while(|t| t.pinned).count()
+    }
+    /// 見せているグループのタブの番号（全体の中の番号）を先頭から順に
+    fn visible_indices(&self) -> Vec<usize> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.group == self.active_group)
+            .map(|(i, _)| i)
+            .collect()
+    }
+    /// 見せているグループに開けるタブが無ければ既定 URL で1枚作り、開いているタブを
+    /// そのグループの中に収める。変えたら true
+    fn ensure_active_visible(&mut self) -> bool {
+        if self.tabs.get(self.active).map(|t| t.group == self.active_group).unwrap_or(false) {
+            return false;
+        }
+        let group = self.active_group.clone();
+        let last_url = self.groups.iter().find(|g| Some(&g.id) == group.as_ref()).and_then(|g| g.last_url.clone());
+        let visible = self.visible_indices();
+        self.active = visible
+            .iter()
+            .copied()
+            .find(|&i| last_url.as_ref() == Some(&self.tabs[i].url))
+            .or_else(|| visible.first().copied())
+            .unwrap_or_else(|| {
+                self.tabs.push(BrowserTab::new(crate::storage::DEFAULT_BROWSER_URL).in_group(group));
+                self.tabs.len() - 1
+            });
+        true
+    }
+    /// 見せているグループに「最後に開いていたタブ」を覚えさせる（切り替えて戻ったときに開く）
+    fn remember_active(&mut self) {
+        let url = self.tabs.get(self.active).map(|t| t.url.clone());
+        if let Some(g) = self.groups.iter_mut().find(|g| Some(&g.id) == self.active_group.as_ref()) {
+            g.last_url = url;
+        }
+    }
+    fn group_exists(&self, id: &Option<String>) -> bool {
+        match id {
+            None => true,
+            Some(id) => self.groups.iter().any(|g| &g.id == id),
+        }
     }
     /// `from` の項目を `to` へ動かし、開いているタブが同じものを指し続けるように番号を直す
     fn relocate(&mut self, from: usize, to: usize) {
@@ -112,6 +157,8 @@ impl DisplayLayout {
             tabs: Mutex::new(BrowserTabs {
                 tabs: state.tabs,
                 active: state.active_tab,
+                groups: state.groups,
+                active_group: state.active_group,
             }),
         }
     }
@@ -191,6 +238,8 @@ impl DisplayLayout {
         let tabs = self.tabs();
         state.tabs = tabs.tabs;
         state.active_tab = tabs.active;
+        state.groups = tabs.groups;
+        state.active_group = tabs.active_group;
     }
 }
 
@@ -529,26 +578,41 @@ pub fn navigate_browser(app: &AppHandle, storage: &StorageState, url: &str) -> R
 }
 
 /// 固定タブを丸ごと差し替えて保存し、先頭を開く。設定のインポートから呼ぶ。
-/// 普通のタブは閉じない（配られるのは「覚えておく URL」で、今見ているものは別）
-pub fn replace_pinned_tabs(app: &AppHandle, pinned: Vec<(String, String)>) -> Result<(), String> {
-    let mut new_tabs = Vec::new();
-    for (title, url) in pinned {
-        if url.trim().is_empty() {
-            continue;
-        }
-        new_tabs.push(BrowserTab::pinned(normalize_browser_url(&url)?.to_string(), title.trim()));
-    }
-    if new_tabs.is_empty() {
-        return Err("固定タブが1つもありません".into());
-    }
+/// 普通のタブは閉じない（配られるのは「覚えておく URL」で、今見ているものは別）。
+/// 各要素は (名前, URL, グループ名)。グループ名は同名のグループがあればそれに入れ、無ければ作る。
+/// 空文字ならグループ無し。先頭の固定タブのグループを開く
+pub fn replace_pinned_tabs(app: &AppHandle, pinned: Vec<(String, String, String)>) -> Result<(), String> {
     let layout = app.state::<DisplayLayout>();
     {
         let mut tabs = layout.tabs.lock().unwrap();
+        let mut new_tabs = Vec::new();
+        for (title, url, group_name) in pinned {
+            if url.trim().is_empty() {
+                continue;
+            }
+            let group_name = group_name.trim();
+            let group = if group_name.is_empty() {
+                None
+            } else {
+                let existing = tabs.groups.iter().find(|g| g.name == group_name).map(|g| g.id.clone());
+                Some(existing.unwrap_or_else(|| {
+                    let g = TabGroup::new(group_name);
+                    tabs.groups.push(g.clone());
+                    g.id
+                }))
+            };
+            new_tabs.push(BrowserTab::pinned(normalize_browser_url(&url)?.to_string(), title.trim()).in_group(group));
+        }
+        if new_tabs.is_empty() {
+            return Err("固定タブが1つもありません".into());
+        }
         let pinned_count = tabs.pinned_count();
         let normal: Vec<BrowserTab> = tabs.tabs.drain(pinned_count..).collect();
+        tabs.active_group = new_tabs[0].group.clone();
         tabs.tabs = new_tabs;
         tabs.tabs.extend(normal);
         tabs.active = 0;
+        tabs.remember_active();
     }
     open_active_tab(app, &layout)
 }
@@ -592,6 +656,8 @@ pub fn select_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
             return Ok(());
         }
         tabs.active = index;
+        tabs.active_group = tabs.tabs[index].group.clone();
+        tabs.remember_active();
     }
     open_active_tab(&app, &layout)
 }
@@ -603,8 +669,10 @@ pub fn add_browser_tab(url: Option<String>, app: AppHandle) -> Result<(), String
     let layout = app.state::<DisplayLayout>();
     {
         let mut tabs = layout.tabs.lock().unwrap();
-        tabs.tabs.push(BrowserTab::new(url.to_string()));
+        let group = tabs.active_group.clone();
+        tabs.tabs.push(BrowserTab::new(url.to_string()).in_group(group));
         tabs.active = tabs.tabs.len() - 1;
+        tabs.remember_active();
     }
     open_active_tab(&app, &layout)
 }
@@ -627,14 +695,25 @@ pub fn close_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
         if tab.pinned {
             return Err("固定タブは閉じられません。先に固定を解除してください".into());
         }
-        if tabs.tabs.len() == 1 {
-            return Err("最後のタブは閉じられません".into());
-        }
         tabs.tabs.remove(index);
         if tabs.active == index {
+            // 同じグループの中で、閉じた位置以降の普通のタブ → その前のタブ → 無ければ既定 URL で1枚
+            let visible = tabs.visible_indices();
             let pinned_count = tabs.pinned_count();
-            let last = tabs.tabs.len() - 1;
-            tabs.active = if index <= last { index } else if last >= pinned_count { last } else { 0 };
+            let next = visible
+                .iter()
+                .copied()
+                .find(|&i| i >= index && i >= pinned_count)
+                .or_else(|| visible.iter().copied().filter(|&i| i < index).last())
+                .or_else(|| visible.first().copied());
+            match next {
+                Some(i) => tabs.active = i,
+                None => {
+                    tabs.active = usize::MAX;
+                    tabs.ensure_active_visible();
+                }
+            }
+            tabs.remember_active();
             true
         } else {
             if tabs.active > index {
@@ -696,6 +775,9 @@ pub fn move_browser_tab(from: usize, to: usize, app: AppHandle) -> Result<(), St
         if (from < pinned_count) != (to < pinned_count) {
             return Err("固定タブと普通のタブはまたいで並べ替えられません".into());
         }
+        if tabs.tabs[from].group != tabs.tabs[to].group {
+            return Err("別のグループのタブとは並べ替えられません".into());
+        }
         tabs.relocate(from, to);
     }
     notify_tabs(&app, &layout)
@@ -713,6 +795,149 @@ pub fn copy_browser_tab_url(index: usize, app: AppHandle) -> Result<(), String> 
         .map(|t| t.url.clone())
         .ok_or("そのタブはありません")?;
     app.clipboard().write_text(url).map_err(|e| format!("コピーに失敗: {}", e))
+}
+
+// ---------------------------------------------------------------------------
+// タブグループ
+// ---------------------------------------------------------------------------
+
+/// グループを切り替える。None は「グループ化されていないタブ」。
+/// そのグループで最後に開いていたタブ（無ければ先頭、1枚も無ければ既定 URL の新しいタブ）を開く
+#[tauri::command]
+pub fn select_tab_group(group: Option<String>, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if !tabs.group_exists(&group) {
+            return Err("そのグループはありません".into());
+        }
+        if tabs.active_group == group {
+            return Ok(());
+        }
+        tabs.remember_active();
+        tabs.active_group = group;
+        tabs.active = usize::MAX;
+        tabs.ensure_active_visible();
+    }
+    open_active_tab(&app, &layout)
+}
+
+/// 新しいグループを作って切り替える。`from_visible` なら今見せているタブを丸ごとそのグループに入れる
+/// （「開いているタブから新しいグループを…」）。`tab` を渡すとそのタブだけを入れる（タブメニューの「新しいグループ…」）
+#[tauri::command]
+pub fn create_tab_group(name: String, from_visible: bool, tab: Option<usize>, app: AppHandle) -> Result<(), String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("グループの名前を入れてください".into());
+    }
+    let layout = app.state::<DisplayLayout>();
+    let switched = {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if let Some(i) = tab {
+            if i >= tabs.tabs.len() {
+                return Err("そのタブはありません".into());
+            }
+        }
+        let group = TabGroup::new(name);
+        let id = Some(group.id.clone());
+        tabs.groups.push(group);
+        if from_visible {
+            let current = tabs.active_group.clone();
+            for t in tabs.tabs.iter_mut().filter(|t| t.group == current) {
+                t.group = id.clone();
+            }
+            // 見せていたタブがそのまま新しいグループになるので、開いているタブは変わらない
+            tabs.active_group = id;
+            tabs.remember_active();
+            false
+        } else if let Some(i) = tab {
+            tabs.tabs[i].group = id.clone();
+            let was_active = tabs.active == i;
+            tabs.remember_active();
+            tabs.active_group = id;
+            tabs.active = i;
+            tabs.remember_active();
+            // 開いていたタブごと移ったなら遷移は要らない
+            !was_active
+        } else {
+            tabs.remember_active();
+            tabs.active_group = id;
+            tabs.active = usize::MAX;
+            tabs.ensure_active_visible();
+            true
+        }
+    };
+    if switched {
+        open_active_tab(&app, &layout)
+    } else {
+        notify_tabs(&app, &layout)
+    }
+}
+
+/// グループの名前を変える
+#[tauri::command]
+pub fn rename_tab_group(group: String, name: String, app: AppHandle) -> Result<(), String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("グループの名前を入れてください".into());
+    }
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        let g = tabs.groups.iter_mut().find(|g| g.id == group).ok_or("そのグループはありません")?;
+        g.name = name;
+    }
+    notify_tabs(&app, &layout)
+}
+
+/// グループを消す。中のタブは閉じずグループ無しへ戻す。見せていたグループならグループ無しへ切り替える
+/// （開いていたタブもグループ無しへ移るので、遷移は要らない）
+#[tauri::command]
+pub fn delete_tab_group(group: String, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if !tabs.groups.iter().any(|g| g.id == group) {
+            return Err("そのグループはありません".into());
+        }
+        tabs.groups.retain(|g| g.id != group);
+        for t in tabs.tabs.iter_mut().filter(|t| t.group.as_deref() == Some(group.as_str())) {
+            t.group = None;
+        }
+        if tabs.active_group.as_deref() == Some(group.as_str()) {
+            tabs.active_group = None;
+        }
+        tabs.ensure_active_visible();
+    }
+    notify_tabs(&app, &layout)
+}
+
+/// タブを別のグループへ移す（None でグループ無しへ）。今見せているグループには残らないので、
+/// 開いていたタブを移したときは同じグループの別のタブ（無ければ既定 URL の新しいタブ）を開く
+#[tauri::command]
+pub fn set_tab_group(index: usize, group: Option<String>, app: AppHandle) -> Result<(), String> {
+    let layout = app.state::<DisplayLayout>();
+    let switched = {
+        let mut tabs = layout.tabs.lock().unwrap();
+        if index >= tabs.tabs.len() {
+            return Err("そのタブはありません".into());
+        }
+        if !tabs.group_exists(&group) {
+            return Err("そのグループはありません".into());
+        }
+        if tabs.tabs[index].group == group {
+            return Ok(());
+        }
+        tabs.tabs[index].group = group;
+        let switched = tabs.ensure_active_visible();
+        tabs.remember_active();
+        switched
+    };
+    if switched {
+        open_active_tab(&app, &layout)
+    } else {
+        notify_tabs(&app, &layout)
+    }
 }
 
 /// タブに出す favicon を data URL で返す（オリジンごとにキャッシュ）。無ければ null

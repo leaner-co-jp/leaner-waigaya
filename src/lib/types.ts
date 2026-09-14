@@ -52,18 +52,41 @@ export interface BrowserTab {
   pinned: boolean;
   /** 人が付けた名前。空なら documentTitle、それも無ければホスト名を出す */
   title?: string;
+  /** 属するタブグループの id。無ければ「グループ化されていないタブ」 */
+  group?: string | null;
+}
+
+/** タブグループ。バーはどれか1つのグループのタブだけを見せる */
+export interface TabGroup {
+  id: string;
+  name: string;
+  /** このグループで最後に開いていたタブの URL */
+  lastUrl?: string | null;
+}
+
+/** メニュー（Rust）からバーに名前の入力欄を出してもらう合図 */
+export interface GroupPrompt {
+  kind: 'new' | 'new-from-visible' | 'new-for-tab' | 'rename';
+  tab?: number;
+  group?: string;
 }
 
 /** 配布用 JSON に入れる固定タブ */
 export interface PinnedTab {
   title: string;
+  /** タブグループの名前。空ならグループ無し */
+  group?: string;
   url: string;
 }
 
 /** ブラウザのタブ一覧と開いているタブの番号 */
 export interface BrowserTabs {
+  /** 全グループぶん。バーは group === activeGroup のものだけ描く（番号は全体の中の番号） */
   tabs: BrowserTab[];
   active: number;
+  groups: TabGroup[];
+  /** 見せているグループの id。null なら「グループ化されていないタブ」 */
+  activeGroup: string | null;
 }
 
 /** 配布用の設定 JSON。人に渡してよい項目だけ（トークンや端末ごとの状態は含めない） */
@@ -230,6 +253,8 @@ export interface DisplayLayout {
   height: number;
   tabs: BrowserTab[];
   activeTab: number;
+  groups: TabGroup[];
+  activeGroup?: string | null;
   panel: PanelRect;
   layoutMode: LayoutMode;
   splitRatio: number;   // 左ペインの幅の割合（0.1〜0.9）

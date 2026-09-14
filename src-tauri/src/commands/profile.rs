@@ -4,6 +4,7 @@
 //! ブラウザの固定タブ・レイアウト・表示設定が揃うようにする。ローカルの保存ファイル
 //! （`slack-config.json` / `window-state.json`）をそのまま出すのではなく、人に渡してよい
 //! 項目だけを抜いた別の型にしている。トークンやパネル位置のような端末ごとの状態は含めない。
+//! 固定タブはタブグループの名前（`group`）を添えて出し、読むときは同名のグループに入れる（無ければ作る）。
 //! 表示設定は文字の大きさの倍率（`display.zoom`）だけで、`window-state.json` に入る。
 //! 旧形式の `display.fontSize`（px）も受け、既定の 17px に対する比で倍率に直す。
 
@@ -38,13 +39,16 @@ pub struct WaigayaProfile {
     pub display: Option<DisplayProfile>,
 }
 
-/// 配布用 JSON に入れる固定タブ。`title` は人が付けた名前で、空ならページの `<title>` かホスト名で出す
+/// 配布用 JSON に入れる固定タブ。`title` は人が付けた名前で、空ならページの `<title>` かホスト名で出す。
+/// `group` はタブグループの名前（id は端末ごとなので入れない）。空ならグループ無し
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedTab {
     #[serde(default)]
     pub title: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 /// 表示設定。`zoom` が倍率（1.0 が等倍）。`font_size` は旧形式の Slack 表示の文字サイズ（px）で、
@@ -105,7 +109,16 @@ pub async fn export_profile(
             .tabs
             .iter()
             .filter(|t| t.pinned)
-            .map(|t| PinnedTab { title: t.title.clone(), url: t.url.clone() })
+            .map(|t| PinnedTab {
+                title: t.title.clone(),
+                url: t.url.clone(),
+                group: t
+                    .group
+                    .as_ref()
+                    .and_then(|id| state.groups.iter().find(|g| &g.id == id))
+                    .map(|g| g.name.clone())
+                    .unwrap_or_default(),
+            })
             .collect(),
         layout_mode: Some(state.layout_mode),
         display: Some(DisplayProfile { zoom: Some(clamp_zoom(state.zoom)), font_size: None }),
@@ -173,7 +186,11 @@ pub async fn import_profile(
 
     // 固定タブ。丸ごと差し替えて先頭を開く
     if !profile.pinned_tabs.is_empty() {
-        let tabs = profile.pinned_tabs.iter().map(|t| (t.title.clone(), t.url.clone())).collect();
+        let tabs = profile
+            .pinned_tabs
+            .iter()
+            .map(|t| (t.title.clone(), t.url.clone(), t.group.clone()))
+            .collect();
         if let Err(e) = display_window::replace_pinned_tabs(&app_handle, tabs) {
             return Ok(ProfileImportResult::fail(e));
         }

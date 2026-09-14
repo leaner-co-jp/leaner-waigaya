@@ -66,14 +66,45 @@ pub struct BrowserTab {
     /// 人が付けた名前。空ならページの `<title>`、それも無ければホスト名を出す
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// 属するタブグループの id（`WindowState::groups` の要素）。None なら「グループ化されていないタブ」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl BrowserTab {
     pub fn new(url: impl Into<String>) -> Self {
-        Self { url: url.into(), document_title: String::new(), pinned: false, title: String::new() }
+        Self { url: url.into(), document_title: String::new(), pinned: false, title: String::new(), group: None }
     }
     pub fn pinned(url: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { url: url.into(), document_title: String::new(), pinned: true, title: title.into() }
+        Self { url: url.into(), document_title: String::new(), pinned: true, title: title.into(), group: None }
+    }
+    pub fn in_group(mut self, group: Option<String>) -> Self {
+        self.group = group;
+        self
+    }
+}
+
+/// タブグループ。アドレスバーはどれか1つのグループ（または「グループ化されていないタブ」）の
+/// タブだけを見せ、左端のボタンで切り替える（Notion のタブグループと同じ「切り替え」型）。
+/// グループは固定タブと普通のタブをどちらも持てる。再起動しても残り、配布用 JSON には名前で入る。
+/// 消しても中のタブは閉じず、グループ無しへ戻る
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabGroup {
+    pub id: String,
+    pub name: String,
+    /// このグループで最後に開いていたタブの URL。切り替えて戻ってきたときにそのタブを開く
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_url: Option<String>,
+}
+
+impl TabGroup {
+    pub fn new(name: impl Into<String>) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        Self { id: format!("g{:x}", nanos), name: name.into(), last_url: None }
     }
 }
 
@@ -101,6 +132,12 @@ pub struct WindowState {
     /// 今開いているタブの番号
     #[serde(default)]
     pub active_tab: usize,
+    /// タブグループ。アドレスバーのメニューに並ぶ順
+    #[serde(default)]
+    pub groups: Vec<TabGroup>,
+    /// 今バーに見せているグループの id。None なら「グループ化されていないタブ」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_group: Option<String>,
     /// 旧形式。読み込み時に固定タブへ移す。書き出さない。
     /// `pages` / `browser_url` / `active_page` は v2.0 まで、`bookmarks` は途中版のもの
     #[serde(default, skip_serializing)]
@@ -161,6 +198,7 @@ impl WindowState {
                     document_title: p.document_title.clone(),
                     pinned: true,
                     title: if p.title.is_empty() { p.document_title.clone() } else { p.title.clone() },
+                    group: None,
                 })
                 .collect();
             if self.tabs.is_empty() && !self.browser_url.trim().is_empty() {
@@ -175,6 +213,7 @@ impl WindowState {
         if self.active_tab >= self.tabs.len() {
             self.active_tab = 0;
         }
+        self.normalize_groups();
         self.bookmarks.clear();
         self.pages.clear();
         self.browser_url.clear();
@@ -186,18 +225,56 @@ impl WindowState {
         self.tabs.sort_by_key(|t| !t.pinned);
     }
 
-    /// ファイルに書く形。固定タブだけを残し、開いていたのが普通のタブなら先頭の固定タブに寄せる。
+    /// グループの整合を取る。無いグループを指すタブはグループ無しへ戻し、
+    /// 見せているグループが無くなっていればグループ無しへ。開いているタブが見せているグループの
+    /// 外にあれば、そのグループのタブ（無ければ既定 URL で作ったタブ）を開く
+    pub fn normalize_groups(&mut self) {
+        let ids: Vec<String> = self.groups.iter().map(|g| g.id.clone()).collect();
+        for t in &mut self.tabs {
+            if t.group.as_ref().map(|g| !ids.contains(g)).unwrap_or(false) {
+                t.group = None;
+            }
+        }
+        if self.active_group.as_ref().map(|g| !ids.contains(g)).unwrap_or(false) {
+            self.active_group = None;
+        }
+        let in_group = |t: &BrowserTab, g: &Option<String>| &t.group == g;
+        if !self.tabs.get(self.active_tab).map(|t| in_group(t, &self.active_group)).unwrap_or(false) {
+            let group = self.active_group.clone();
+            let last_url = self
+                .groups
+                .iter()
+                .find(|g| Some(&g.id) == group.as_ref())
+                .and_then(|g| g.last_url.clone());
+            let candidate = self
+                .tabs
+                .iter()
+                .position(|t| in_group(t, &group) && last_url.as_ref() == Some(&t.url))
+                .or_else(|| self.tabs.iter().position(|t| in_group(t, &group)));
+            self.active_tab = match candidate {
+                Some(i) => i,
+                None => {
+                    self.tabs.push(BrowserTab::new(default_browser_url()).in_group(group));
+                    self.tabs.len() - 1
+                }
+            };
+        }
+    }
+
+    /// ファイルに書く形。固定タブだけを残し、開いていたのが普通のタブなら見せているグループの
+    /// 先頭の固定タブに寄せる（無ければ次の起動時に `normalize_groups` が既定 URL のタブを作る）。
     /// 固定タブが0枚なら既定 URL で1枚作る（次の起動で開くものが無くならないように）
     pub fn persistable(&self) -> WindowState {
         let mut state = self.clone();
-        let active_pinned = state.tabs.get(state.active_tab).map(|t| t.pinned).unwrap_or(false);
+        let active_url = state.tabs.get(state.active_tab).filter(|t| t.pinned).map(|t| t.url.clone());
         state.tabs.retain(|t| t.pinned);
         if state.tabs.is_empty() {
             state.tabs.push(BrowserTab::pinned(default_browser_url(), ""));
         }
-        if !active_pinned || state.active_tab >= state.tabs.len() {
-            state.active_tab = 0;
-        }
+        state.active_tab = active_url
+            .and_then(|url| state.tabs.iter().position(|t| t.url == url && t.group == state.active_group))
+            .or_else(|| state.tabs.iter().position(|t| t.group == state.active_group))
+            .unwrap_or(0);
         state
     }
 }
@@ -209,6 +286,8 @@ impl Default for WindowState {
             height: 800.0,
             tabs: Vec::new(),
             active_tab: 0,
+            groups: Vec::new(),
+            active_group: None,
             bookmarks: Vec::new(),
             browser_url: String::new(),
             pages: Vec::new(),
@@ -463,5 +542,45 @@ mod tests {
         let json = serde_json::to_string(&saved).unwrap();
         assert!(!json.contains("n.example"));
         assert!(!json.contains("bookmarks"));
+    }
+
+    #[test]
+    fn groups_are_normalized_on_load() {
+        // 無いグループを指すタブはグループ無しへ。見せているグループにタブが無ければ既定 URL で作る
+        let state = load(
+            r#"{"width":1200,"height":800,"groups":[{"id":"g1","name":"定例"}],"activeGroup":"g1","tabs":[{"url":"https://a.example/","pinned":true,"group":"gone"}],"activeTab":0}"#,
+        );
+        assert_eq!(state.tabs[0].group, None);
+        assert_eq!(state.active_group.as_deref(), Some("g1"));
+        assert_eq!(state.tabs.len(), 2);
+        assert_eq!(state.tabs[1].group.as_deref(), Some("g1"));
+        assert_eq!(state.active_tab, 1);
+    }
+
+    #[test]
+    fn switching_back_opens_last_url_of_group() {
+        let state = load(
+            r#"{"width":1200,"height":800,"groups":[{"id":"g1","name":"定例","lastUrl":"https://b.example/"}],"activeGroup":"g1","tabs":[{"url":"https://x.example/","pinned":true},{"url":"https://a.example/","pinned":true,"group":"g1"},{"url":"https://b.example/","pinned":true,"group":"g1"}],"activeTab":0}"#,
+        );
+        assert_eq!(state.active_tab, 2);
+    }
+
+    #[test]
+    fn persistable_keeps_groups_and_active_within_group() {
+        let mut state = WindowState::default();
+        state.groups = vec![TabGroup { id: "g1".into(), name: "定例".into(), last_url: None }];
+        state.active_group = Some("g1".into());
+        state.tabs = vec![
+            BrowserTab::pinned("https://p.example/", ""),
+            BrowserTab::pinned("https://q.example/", "").in_group(Some("g1".into())),
+            BrowserTab::new("https://n.example/").in_group(Some("g1".into())),
+        ];
+        state.active_tab = 2;
+        let saved = state.persistable();
+        assert_eq!(saved.tabs.len(), 2);
+        assert_eq!(saved.active_tab, 1);
+        assert_eq!(saved.groups.len(), 1);
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(json.contains("\"activeGroup\":\"g1\""));
     }
 }
