@@ -2,8 +2,9 @@
 //!
 //! バーは細い webview で HTML のドロップダウンははみ出せないため、Tauri のメニューを
 //! ウィンドウ座標に `popup_at` で出す。タブの右クリックとホバーで出る ⋯ から呼ぶ。
-//! 項目は普通のタブが「タブを固定」「名前を変更…」「グループに移動 ▸」―「URL をコピー」「再読み込み」―「タブを閉じる」、
-//! 固定タブは「固定を解除」「名前を変更…」「グループに移動 ▸」―「URL をコピー」「再読み込み」。
+//! 項目は普通のタブが「タブを固定」「名前を変更…」「グループに移動 ▸」―「URL を開く…」「URL をコピー」「再読み込み」―「タブを閉じる」、
+//! 固定タブは「固定を解除」「名前を変更…」「グループに移動 ▸」―「URL を開く…」「URL をコピー」「再読み込み」。
+//! 「URL を開く…」はそのタブに切り替えてからバーに URL 欄を出してもらう（⌘L と同じ `browser-open-url`）。
 //! 左へ / 右へは付けない（並べ替えはドラッグ）。
 //!
 //! 項目の id は `tab:<操作>:<番号>[:<グループ id>]` で、アプリメニューと同じ `on_menu_event` に届くので
@@ -100,6 +101,7 @@ fn popup(app: &AppHandle, index: usize, tabs: &BrowserTabs, x: f64, y: f64) -> R
 
     let pin = if pinned { item("unpin", "固定を解除")? } else { item("pin", "タブを固定")? };
     let rename = item("rename", "名前を変更…")?;
+    let open_url = item("openurl", "URL を開く…")?;
     let copy = item("copy", "URL をコピー")?;
     let reload = item("reload", "再読み込み")?;
     let mut menu = MenuBuilder::new(app)
@@ -107,6 +109,7 @@ fn popup(app: &AppHandle, index: usize, tabs: &BrowserTabs, x: f64, y: f64) -> R
         .item(&rename)
         .item(&move_to)
         .item(&separator()?)
+        .item(&open_url)
         .item(&copy)
         .item(&reload);
     let close;
@@ -214,6 +217,7 @@ pub fn handle(app: &AppHandle, id: &str) -> Option<Result<(), String>> {
         "rename" => app
             .emit_to(BROWSER_BAR_LABEL, "browser-tab-rename", index)
             .map_err(|e| e.to_string()),
+        "openurl" => open_url_in_tab(app, index),
         "copy" => display_window::copy_browser_tab_url(index, app.clone()),
         "reload" => reload_tab(app, index),
         "close" => display_window::close_browser_tab(index, app.clone()),
@@ -222,6 +226,14 @@ pub fn handle(app: &AppHandle, id: &str) -> Option<Result<(), String>> {
         "newgroup" => prompt(app, "new-for-tab", Some(index), None),
         _ => Ok(()),
     })
+}
+
+/// そのタブに切り替えてから、バーに URL 欄を出してもらう
+fn open_url_in_tab(app: &AppHandle, index: usize) -> Result<(), String> {
+    if app.state::<DisplayLayout>().tabs().active != index {
+        display_window::select_browser_tab(index, app.clone())?;
+    }
+    app.emit_to(BROWSER_BAR_LABEL, "browser-open-url", ()).map_err(|e| e.to_string())
 }
 
 /// 開いているタブなら webview を再読み込み、別のタブならそのタブに切り替える（切り替えが読み直しになる）

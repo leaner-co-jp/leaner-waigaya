@@ -1,10 +1,10 @@
 /**
  * ブラウザペインのアドレスバー（1段 36px）。
- * 左からグループボタン・タブ列（固定タブ → 区切り線 → 普通のタブ）・＋・余白・インポート・エクスポート・レイアウト切替。
+ * 左から戻る / 進む・グループボタン・タブ列（固定タブ → 区切り線 → 普通のタブ）・＋・余白・インポート・エクスポート・レイアウト切替。
  * 設定を開く歯車は Slack 表示パネルの見出しにあるので、バーには置かない。
  * タブ列に出すのは今見せているグループ（`activeGroup`。null なら「グループ化されていないタブ」）のタブだけで、
  * Rust に渡す番号は全体の中の番号のまま（`dataset.index`）。グループの一覧と切り替えはネイティブメニュー。
- * 戻る/進む/再読込・文字の大きさ・インポート/エクスポートはメニューバーにあり、ここには置かない。
+ * 再読込・文字の大きさはメニューバーにあり、ここには置かない（戻る / 進むはメニューにもある）。
  * URL 欄は常時は出さず、⌘L（メニュー「表示 > URL を開く…」）でタブ列の場所に一時的に出す。
  * バーの webview は細く、外にはみ出す UI（ドロップダウン）は Rust のネイティブメニューに任せる。
  */
@@ -19,6 +19,8 @@ const tabTemplate = document.getElementById('tab-template') as HTMLTemplateEleme
 const newTabButton = document.getElementById('new-tab') as HTMLButtonElement;
 const urlbox = document.getElementById('urlbox') as HTMLDivElement;
 const urlInput = document.getElementById('url') as HTMLInputElement;
+const backButton = document.getElementById('back') as HTMLButtonElement;
+const forwardButton = document.getElementById('forward') as HTMLButtonElement;
 const importButton = document.getElementById('import') as HTMLButtonElement;
 const exportButton = document.getElementById('export') as HTMLButtonElement;
 const layoutButton = document.getElementById('layout') as HTMLButtonElement;
@@ -56,6 +58,14 @@ layoutButton.addEventListener('click', () => {
   tauriAPI.setLayoutMode(next).catch(logError('レイアウト切替に失敗'));
 });
 tauriAPI.onLayoutChanged(showLayout);
+// 戻る / 進む。⌘[ / ⌘] のメニュー項目と同じ Rust の browser_history を叩く
+backButton.addEventListener('click', () => {
+  tauriAPI.browserHistory('back').catch(logError('戻れません'));
+});
+forwardButton.addEventListener('click', () => {
+  tauriAPI.browserHistory('forward').catch(logError('進めません'));
+});
+
 // 設定のインポート / エクスポート。どちらも専用の小ウィンドウ（profile.html）でダイアログを出す。メニューバーからも開ける
 importButton.addEventListener('click', () => {
   tauriAPI.openProfileWindow('import').catch(logError('インポート画面を開けません'));

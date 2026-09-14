@@ -111,7 +111,7 @@ pub async fn export_profile(
             .filter(|t| t.pinned)
             .map(|t| PinnedTab {
                 title: t.title.clone(),
-                url: t.url.clone(),
+                url: t.home_url().to_string(),
                 group: t
                     .group
                     .as_ref()

@@ -104,7 +104,7 @@ impl BrowserTabs {
         self.active = visible
             .iter()
             .copied()
-            .find(|&i| last_url.as_ref() == Some(&self.tabs[i].url))
+            .find(|&i| last_url.as_deref() == Some(self.tabs[i].home_url()))
             .or_else(|| visible.first().copied())
             .unwrap_or_else(|| {
                 self.tabs.push(BrowserTab::new(crate::storage::DEFAULT_BROWSER_URL).in_group(group));
@@ -114,7 +114,7 @@ impl BrowserTabs {
     }
     /// 見せているグループに「最後に開いていたタブ」を覚えさせる（切り替えて戻ったときに開く）
     fn remember_active(&mut self) {
-        let url = self.tabs.get(self.active).map(|t| t.url.clone());
+        let url = self.tabs.get(self.active).map(|t| t.home_url().to_string());
         if let Some(g) = self.groups.iter_mut().find(|g| Some(&g.id) == self.active_group.as_ref()) {
             g.last_url = url;
         }
@@ -729,7 +729,8 @@ pub fn close_browser_tab(index: usize, app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// タブを固定する / 解除する。固定すると固定タブ群の末尾へ、解除すると普通のタブ群の先頭へ動く
+/// タブを固定する / 解除する。固定すると固定タブ群の末尾へ、解除すると普通のタブ群の先頭へ動く。
+/// 固定した時点の URL を覚え、次回起動はそこから開く（`BrowserTab::pinned_url`）
 #[tauri::command]
 pub fn pin_browser_tab(index: usize, pinned: bool, app: AppHandle) -> Result<(), String> {
     let layout = app.state::<DisplayLayout>();
@@ -739,7 +740,7 @@ pub fn pin_browser_tab(index: usize, pinned: bool, app: AppHandle) -> Result<(),
         if tab.pinned == pinned {
             return Ok(());
         }
-        tab.pinned = pinned;
+        tab.set_pinned(pinned);
         // 固定: 固定群の末尾（自分を除いた固定タブの数）。解除: 普通群の先頭（自分を除いた固定タブの数）
         let boundary = tabs.tabs.iter().enumerate().filter(|(i, t)| *i != index && t.pinned).count();
         tabs.relocate(index, boundary);

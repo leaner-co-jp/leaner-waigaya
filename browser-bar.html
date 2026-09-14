@@ -6,7 +6,7 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
       body { background: #f3f4f6; border-bottom: 1px solid #d1d5db; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-      /* 1段 36px。左からグループボタン・タブ列・＋・余白（ウィンドウ移動）・インポート・エクスポート・レイアウト切替 */
+      /* 1段 36px。左から戻る / 進む・グループボタン・タブ列・＋・余白（ウィンドウ移動）・インポート・エクスポート・レイアウト切替 */
       .bar { display: flex; align-items: flex-end; gap: 4px; height: 100%; padding: 0 6px; box-sizing: border-box; }
       .spacer { flex: 1; min-width: 40px; height: 100%; }
       button { border: none; background: transparent; width: 26px; height: 26px; border-radius: 6px; font-size: 14px; cursor: pointer; color: #374151; padding: 0; }
@@ -15,6 +15,9 @@
       button.layout:hover { background: #e5e7eb; }
       .bar > button, .bar > .layout { margin-bottom: 5px; }
 
+      /* 左端の戻る / 進む。Tauri に履歴 API が無いので Rust が history.back() を叩く */
+      .nav { display: flex; align-items: center; justify-content: center; width: 24px; height: 26px; color: #6b7280; }
+      .nav svg { display: block; }
       /* 左端のグループボタン。今見せているグループの名前を出し、クリックでネイティブメニュー */
       .group { display: flex; align-items: center; gap: 5px; height: 26px; margin-bottom: 5px; padding: 0 8px 0 7px; border-radius: 6px; border: 1px solid #d1d5db; background: #fff; font-size: 12px; font-weight: 500; color: #111827; white-space: nowrap; flex: none; cursor: default; max-width: 220px; }
       .group:hover { background: #e5e7eb; }
@@ -65,6 +68,7 @@
         button:hover { background: #374151; }
         button.layout { background: #111827; border-color: #4b5563; }
         button.layout:hover { background: #374151; }
+        .nav { color: #9ca3af; }
         .group { background: #111827; border-color: #4b5563; color: #f3f4f6; }
         .group:hover { background: #374151; }
         .group.ungrouped { color: #9ca3af; }
@@ -98,6 +102,8 @@
           <button class="close" title="タブを閉じる">×</button>
         </div>
       </template>
+      <button id="back" class="nav" title="戻る（⌘[）"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button id="forward" class="nav" title="進む（⌘]）"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg></button>
       <div id="group" class="group ungrouped" title="タブグループを切り替える">
         <svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
           <g class="icon-group"><rect x="2" y="5" width="12" height="9" rx="1.5"/><path d="M5.5 5V3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V5"/><path d="M2 8.5h12"/></g>

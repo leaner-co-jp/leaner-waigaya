@@ -50,6 +50,8 @@ export interface BrowserTab {
   /** ページ自身の <title>。Rust が追従して入れる */
   documentTitle?: string;
   pinned: boolean;
+  /** 固定した時点の URL（固定タブだけ）。次回起動と配布用 JSON はこれを使う */
+  pinnedUrl?: string | null;
   /** 人が付けた名前。空なら documentTitle、それも無ければホスト名を出す */
   title?: string;
   /** 属するタブグループの id。無ければ「グループ化されていないタブ」 */

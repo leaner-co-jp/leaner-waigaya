@@ -50,7 +50,9 @@ impl Default for PanelRect {
 
 /// ブラウザのタブ。配列の並びは常に「固定タブ…, 普通のタブ…」で、どの操作でもこれを崩さない。
 ///
-/// - 固定タブ（`pinned`）: 再起動しても残り、配布用 JSON にも入る。閉じられない
+/// - 固定タブ（`pinned`）: 再起動しても残り、配布用 JSON にも入る。閉じられない。
+///   固定した時点の URL を `pinned_url` に覚え、保存・エクスポート・次回起動はそれを使う
+///   （`url` はセッション中に最後に開いていたページで、固定タブでも動く）
 /// - 普通のタブ: 今開いているだけのもの。再起動で消える
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +65,9 @@ pub struct BrowserTab {
     /// 固定タブか
     #[serde(default)]
     pub pinned: bool,
+    /// 固定した時点の URL。固定タブだけ持つ。ファイルに書くときは `url` にこれを入れる（`persistable`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_url: Option<String>,
     /// 人が付けた名前。空ならページの `<title>`、それも無ければホスト名を出す
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
@@ -73,10 +78,20 @@ pub struct BrowserTab {
 
 impl BrowserTab {
     pub fn new(url: impl Into<String>) -> Self {
-        Self { url: url.into(), document_title: String::new(), pinned: false, title: String::new(), group: None }
+        Self { url: url.into(), document_title: String::new(), pinned: false, pinned_url: None, title: String::new(), group: None }
     }
     pub fn pinned(url: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { url: url.into(), document_title: String::new(), pinned: true, title: title.into(), group: None }
+        let url = url.into();
+        Self { url: url.clone(), document_title: String::new(), pinned: true, pinned_url: Some(url), title: title.into(), group: None }
+    }
+    /// 固定 / 解除。固定するとその時点の URL を覚え、解除すると忘れる
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
+        self.pinned_url = if pinned { Some(self.url.clone()) } else { None };
+    }
+    /// 覚えておく URL。固定タブは固定した時点の URL、普通のタブは今の URL
+    pub fn home_url(&self) -> &str {
+        self.pinned_url.as_deref().unwrap_or(&self.url)
     }
     pub fn in_group(mut self, group: Option<String>) -> Self {
         self.group = group;
@@ -184,6 +199,13 @@ impl WindowState {
     /// 固定タブが1つも無ければ既定 URL で1つ作り、並び順と番号を整える
     pub fn normalize_pages(&mut self) {
         self.tabs.retain(|t| t.pinned && !t.url.trim().is_empty());
+        // 起動時は固定した時点の URL から開く。旧ファイル（pinnedUrl 無し）は今の url をそれとみなす
+        for t in &mut self.tabs {
+            match &t.pinned_url {
+                Some(u) if !u.trim().is_empty() => t.url = u.clone(),
+                _ => t.pinned_url = Some(t.url.clone()),
+            }
+        }
         if self.tabs.is_empty() {
             let legacy: Vec<&LegacyPage> = if !self.bookmarks.is_empty() {
                 self.bookmarks.iter().collect()
@@ -197,6 +219,7 @@ impl WindowState {
                     url: p.url.clone(),
                     document_title: p.document_title.clone(),
                     pinned: true,
+                    pinned_url: Some(p.url.clone()),
                     title: if p.title.is_empty() { p.document_title.clone() } else { p.title.clone() },
                     group: None,
                 })
@@ -249,7 +272,7 @@ impl WindowState {
             let candidate = self
                 .tabs
                 .iter()
-                .position(|t| in_group(t, &group) && last_url.as_ref() == Some(&t.url))
+                .position(|t| in_group(t, &group) && last_url.as_deref() == Some(t.home_url()))
                 .or_else(|| self.tabs.iter().position(|t| in_group(t, &group)));
             self.active_tab = match candidate {
                 Some(i) => i,
@@ -261,13 +284,17 @@ impl WindowState {
         }
     }
 
-    /// ファイルに書く形。固定タブだけを残し、開いていたのが普通のタブなら見せているグループの
-    /// 先頭の固定タブに寄せる（無ければ次の起動時に `normalize_groups` が既定 URL のタブを作る）。
+    /// ファイルに書く形。固定タブだけを残し、`url` には固定した時点の URL を入れる（次回はそこから開く）。
+    /// 開いていたのが普通のタブなら見せているグループの先頭の固定タブに寄せる
+    /// （無ければ次の起動時に `normalize_groups` が既定 URL のタブを作る）。
     /// 固定タブが0枚なら既定 URL で1枚作る（次の起動で開くものが無くならないように）
     pub fn persistable(&self) -> WindowState {
         let mut state = self.clone();
-        let active_url = state.tabs.get(state.active_tab).filter(|t| t.pinned).map(|t| t.url.clone());
+        let active_url = state.tabs.get(state.active_tab).filter(|t| t.pinned).map(|t| t.home_url().to_string());
         state.tabs.retain(|t| t.pinned);
+        for t in &mut state.tabs {
+            t.url = t.home_url().to_string();
+        }
         if state.tabs.is_empty() {
             state.tabs.push(BrowserTab::pinned(default_browser_url(), ""));
         }
@@ -582,5 +609,20 @@ mod tests {
         assert_eq!(saved.groups.len(), 1);
         let json = serde_json::to_string(&saved).unwrap();
         assert!(json.contains("\"activeGroup\":\"g1\""));
+    }
+
+    #[test]
+    fn pinned_tab_is_saved_and_reopened_at_pinned_url() {
+        let mut state = WindowState::default();
+        let mut tab = BrowserTab::new("https://a.example/home");
+        tab.set_pinned(true);
+        tab.url = "https://a.example/elsewhere".into(); // セッション中に別ページへ動いた
+        state.tabs = vec![tab];
+        let saved = state.persistable();
+        assert_eq!(saved.tabs[0].url, "https://a.example/home");
+
+        // 旧ファイル（pinnedUrl 無し）は url をそのまま固定した URL とみなす
+        let loaded = load(r#"{"width":1200,"height":800,"tabs":[{"url":"https://old.example/","pinned":true}]}"#);
+        assert_eq!(loaded.tabs[0].pinned_url.as_deref(), Some("https://old.example/"));
     }
 }
