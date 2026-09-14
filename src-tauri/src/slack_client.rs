@@ -1028,15 +1028,18 @@ impl SlackClientState {
             };
         }
 
+        // 別名（`alias:tada` 形式）を解決する。別名の先がカスタム絵文字ならその URL に、
+        // 標準絵文字なら `alias:名前` のまま残してフロントエンド側で Unicode に引く
         let mut emojis = Vec::new();
         let mut emoji_cache = HashMap::new();
         for (name, url) in &result.emoji {
-            if url.starts_with("http") {
+            let resolved = Self::resolve_emoji_alias(&result.emoji, url);
+            if resolved.starts_with("http") || resolved.starts_with("alias:") {
                 emojis.push(CustomEmoji {
                     name: name.clone(),
-                    url: url.clone(),
+                    url: resolved.clone(),
                 });
-                emoji_cache.insert(name.clone(), url.clone());
+                emoji_cache.insert(name.clone(), resolved);
             }
         }
 
@@ -1049,6 +1052,22 @@ impl SlackClientState {
             emojis: Some(emojis),
             error: None,
         }
+    }
+
+    /// `alias:xxx` を最大数回たどる。カスタム絵文字に着地すれば URL、
+    /// 標準絵文字なら `alias:最終名` を返す
+    fn resolve_emoji_alias(all: &HashMap<String, String>, value: &str) -> String {
+        let mut current = value.to_string();
+        for _ in 0..5 {
+            match current.strip_prefix("alias:") {
+                Some(target) => match all.get(target) {
+                    Some(next) if next != &current => current = next.clone(),
+                    _ => return format!("alias:{}", target),
+                },
+                None => return current,
+            }
+        }
+        current
     }
 
     pub async fn get_emoji_url(&self, name: &str) -> Option<String> {

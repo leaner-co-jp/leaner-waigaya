@@ -100,6 +100,7 @@ Slack（ポーリング `poller.rs`）→ Rust `process_event` → `add-to-text-
 - **Viteマルチエントリ**: `display.html` / `settings.html` / `log.html` / `browser-bar.html` / `drag-surface.html` が別エントリ。`vite.config.ts` の `rollupOptions.input` で管理
 - **`_queueAction` フラグ**: `SlackMessage._queueAction` はフロントエンド内部用（TextQueueへの追加指示）。Slack API由来ではない
 - **絵文字変換**: `emoji-converter.ts` の出力は HTML文字列。インナーHTMLとして描画するため、Slack API以外の入力を渡さないこと
+- **絵文字の別名（alias）**: `emoji.list` はワークスペースで付けた別名を URL ではなく `alias:tada` の形で返す。`http` で始まる値だけ拾うと別名がまるごと落ちて `:congratulation:` のように生のまま表示される（v2.0.0 まで実際に起きていた）。Rust の `resolve_emoji_alias` が別名をたどり、カスタム絵文字に着地すればその URL、標準絵文字なら `alias:最終名` のまま `emojis.json` に残す。フロントの `EmojiConverter` と `EmojiManager` は `alias:` 始まりの値を gemoji のマップで Unicode に引く
 - **外部URLを開く**: `openUrl` from `@tauri-apps/plugin-opener`（Rust側 `tauri-plugin-opener = "2"` と対応）
 - **Slack message subtype**: `message` タイプイベントには `bot_message`/`message_changed`/`message_deleted` 等のsubtypeがある。`SlackEvent` 構造体に `subtype: Option<String>` フィールドが必要。subtype 付きは原則スキップするが、**画像付き投稿には必ず `file_share` が付く**ので、これと `thread_broadcast` は通常投稿として通す。ここを一律スキップにすると画像が一切出なくなる（v1.4.0〜v1.5.1 で実際に起きていた）
 - **デバッグログ経路**: Rust → フロントエンドのデバッグ情報は `slack-debug`（String payload）イベント経由でLogViewerに届く

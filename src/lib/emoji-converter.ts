@@ -43,8 +43,14 @@ export class EmojiConverter {
       // 標準絵文字にない場合はカスタム絵文字をチェック
       if (!emoji && this.customEmojis[emojiName]) {
         const customEmojiUrl = this.customEmojis[emojiName];
-        // カスタム絵文字はイメージタグで表示（透過PNGでも見やすいよう背景を白に）
-        emoji = `<img src="${customEmojiUrl}" alt=":${emojiName}:" class="custom-emoji" style="width: 1.2em; height: 1.2em; vertical-align: middle; display: inline-block; background-color: #ffffff; border-radius: 2px; object-fit: contain;" />`;
+        const aliasTarget = customEmojiUrl.startsWith('alias:') ? customEmojiUrl.slice('alias:'.length) : null;
+        if (aliasTarget !== null) {
+          // ワークスペースで付けた標準絵文字の別名（emoji.list の `alias:tada` 形式）
+          emoji = this.standardEmojis[aliasTarget];
+        } else {
+          // カスタム絵文字はイメージタグで表示（透過PNGでも見やすいよう背景を白に）
+          emoji = `<img src="${customEmojiUrl}" alt=":${emojiName}:" class="custom-emoji" style="width: 1.2em; height: 1.2em; vertical-align: middle; display: inline-block; background-color: #ffffff; border-radius: 2px; object-fit: contain;" />`;
+        }
       }
 
       // Unicode 絵文字は img 以外の文字列 — 表示域に白背景を敷く
@@ -130,6 +136,15 @@ export class EmojiConverter {
       name,
       url,
     }));
+  }
+
+  /**
+   * 絵文字一覧などで、カスタム絵文字の値が標準絵文字への別名（`alias:tada`）なら
+   * その Unicode 絵文字を返す。画像 URL なら undefined
+   */
+  resolveAliasToUnicode(value: string): string | undefined {
+    if (!value.startsWith('alias:')) return undefined;
+    return this.standardEmojis[value.slice('alias:'.length)];
   }
 
   getEmojiUrl(name: string): string | undefined {

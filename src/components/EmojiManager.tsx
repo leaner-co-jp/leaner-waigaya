@@ -1,6 +1,30 @@
 import React, { useState, useEffect } from "react"
 import { CustomEmoji } from "../lib/types"
 import { tauriAPI } from "../lib/tauri-api"
+import { emojiConverter } from "../lib/emoji-converter"
+
+/** 画像 URL なら <img>、標準絵文字への別名なら Unicode 文字を出す */
+const EmojiGlyph: React.FC<{ emoji: CustomEmoji; className: string }> = ({ emoji, className }) => {
+  const unicode = emojiConverter.resolveAliasToUnicode(emoji.url)
+  if (unicode) {
+    return (
+      <span className={`${className} flex items-center justify-center text-2xl leading-none`}>
+        {unicode}
+      </span>
+    )
+  }
+  return (
+    <img
+      src={emoji.url}
+      alt={emoji.name}
+      className={className}
+      onError={(e) => {
+        const target = e.target as HTMLImageElement
+        target.style.display = "none"
+      }}
+    />
+  )
+}
 
 interface EmojiManagerProps {
   isOpen: boolean
@@ -257,15 +281,7 @@ export const EmojiManager: React.FC<EmojiManagerProps> = ({
                   onClick={() => setSelectedEmoji(emoji)}
                   title={`:${emoji.name}:`}
                 >
-                  <img
-                    src={emoji.url}
-                    alt={emoji.name}
-                    className="w-8 h-8 mb-1"
-                    onError={(e) => {
-                      const target = e.target as HTMLImageElement
-                      target.style.display = "none"
-                    }}
-                  />
+                  <EmojiGlyph emoji={emoji} className="w-8 h-8 mb-1" />
                   <span className="text-xs truncate w-full text-center">
                     {emoji.name}
                   </span>
@@ -279,11 +295,7 @@ export const EmojiManager: React.FC<EmojiManagerProps> = ({
         {selectedEmoji && (
           <div className="mt-4 p-4 bg-gray-50 rounded-sm">
             <div className="flex items-center gap-4">
-              <img
-                src={selectedEmoji.url}
-                alt={selectedEmoji.name}
-                className="w-12 h-12"
-              />
+              <EmojiGlyph emoji={selectedEmoji} className="w-12 h-12" />
               <div className="flex-1">
                 <div className="font-semibold">:{selectedEmoji.name}:</div>
                 <div className="text-sm text-gray-600 break-all">
