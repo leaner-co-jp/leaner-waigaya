@@ -17,6 +17,16 @@ for (const entry of gemoji) {
   }
 }
 
+/**
+ * Slack の skin-tone-2〜6 を Unicode の肌色修飾子（U+1F3FB〜U+1F3FF）にして、先頭の符号位置の直後に差し込む。
+ * `☝️` のような異体字セレクタ（U+FE0F）付きは修飾子と置き替える。`🤷‍♀️` のような ZWJ 列も先頭に付ければ通る
+ */
+function applySkinTone(emoji: string, tone: number): string {
+  const [base, ...rest] = Array.from(emoji);
+  const tail = rest[0] === '️' ? rest.slice(1) : rest;
+  return base + String.fromCodePoint(0x1f3fb + tone - 2) + tail.join('');
+}
+
 export class EmojiConverter {
   private standardEmojis: EmojiMap;
   private customEmojis: CustomEmojiMap;
@@ -36,9 +46,11 @@ export class EmojiConverter {
 
     // :emoji_name: 形式の絵文字を検索・変換
     // 日本語などのマルチバイト文字に対応
-    return text.replace(/:([^:\s]+):/g, (match, emojiName) => {
+    // 肌の色付きは `:+1::skin-tone-2:` の形で来るので、続く skin-tone もまとめて拾う
+    return text.replace(/:([^:\s]+):(?::skin-tone-([2-6]):)?/g, (match, emojiName, skinTone) => {
       // まず標準絵文字マップをチェック
       let emoji = this.standardEmojis[emojiName];
+      if (emoji && skinTone) emoji = applySkinTone(emoji, Number(skinTone));
 
       // 標準絵文字にない場合はカスタム絵文字をチェック
       if (!emoji && this.customEmojis[emojiName]) {
