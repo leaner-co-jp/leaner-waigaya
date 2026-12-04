@@ -1,6 +1,6 @@
 [package]
 name = "leaner-waigaya"
-version = "2.1.0"
+version = "2.1.1"
 description = "Slack Message Display App"
 authors = ["Yusuke Kokubo <yusuke.kokubo@gmail.com>"]
 edition = "2021"

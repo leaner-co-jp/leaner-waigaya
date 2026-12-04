@@ -1,7 +1,7 @@
 {
   "name": "leaner-waigaya",
   "productName": "Leaners Waigaya",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Slack Message Display App",
   "scripts": {
     "dev": "vite",
